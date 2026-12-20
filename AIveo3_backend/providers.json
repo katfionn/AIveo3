@@ -1,0 +1,808 @@
+{
+  "schema_version": "2026.12",
+  "capabilities": [
+    {
+      "id": "text2video",
+      "label": "文生视频",
+      "en_label": "Text to Video",
+      "media_type": "video"
+    },
+    {
+      "id": "img2video",
+      "label": "图生视频",
+      "en_label": "Image to Video",
+      "media_type": "video"
+    },
+    {
+      "id": "video_edit",
+      "label": "视频编辑",
+      "en_label": "Video Edit / Extend",
+      "media_type": "video"
+    },
+    {
+      "id": "text2image",
+      "label": "文生图",
+      "en_label": "Text to Image",
+      "media_type": "image"
+    },
+    {
+      "id": "image_edit",
+      "label": "图片编辑",
+      "en_label": "Image Edit",
+      "media_type": "image"
+    },
+    {
+      "id": "tvc",
+      "label": "TVC 广告合成",
+      "en_label": "TVC Commercial Studio",
+      "media_type": "video"
+    },
+    {
+      "id": "ecommerce",
+      "label": "电商产品图",
+      "en_label": "Global E-Commerce Studio",
+      "media_type": "image"
+    }
+  ],
+  "providers": [
+    {
+      "id": "google",
+      "name": "Google AI (Gemini / Veo / Imagen)",
+      "vendor": "google",
+      "docs_url": "https://ai.google.dev/gemini-api/docs",
+      "variants": [
+        {
+          "id": "google_gemini_api",
+          "name": "Google Gemini Developer API (AI Studio)",
+          "description": "官方 Gemini Developer API，使用 API Key 认证，支持 Veo 3.1 视频生成/续写/参考图驱动、Imagen 4 与 Gemini 原生图像生成编辑。",
+          "base_url": "https://generativelanguage.googleapis.com/v1beta",
+          "auth_type": "query_or_header_api_key",
+          "endpoints": {
+            "video_generate": "/models/{model}:predictLongRunning",
+            "video_poll": "/{operation_name}",
+            "image_generate_imagen": "/models/{model}:predict",
+            "image_generate_gemini": "/models/{model}:generateContent",
+            "models_list": "/models"
+          },
+          "config_fields": [
+            {
+              "key": "api_key",
+              "label": "Gemini API Key",
+              "type": "password",
+              "required": true,
+              "placeholder": "AIzaSy...",
+              "help": "在 Google AI Studio 获取的 API Key"
+            },
+            {
+              "key": "custom_base_url",
+              "label": "自定义反代地址 (可选)",
+              "type": "text",
+              "required": false,
+              "placeholder": "https://generativelanguage.googleapis.com/v1beta",
+              "help": "留空则使用官方默认地址"
+            },
+            {
+              "key": "proxy_url",
+              "label": "HTTP/SOCKS 代理 (可选)",
+              "type": "text",
+              "required": false,
+              "placeholder": "http://127.0.0.1:7890",
+              "help": "服务端请求上游 API 时使用的代理"
+            }
+          ],
+          "models": [
+            {
+              "id": "veo-3.1-generate-001",
+              "name": "Veo 3.1 Generate (旗舰 4K/音频)",
+              "media_type": "video",
+              "protocol": "veo_predict",
+              "capabilities": ["text2video", "img2video", "video_edit", "tvc"],
+              "aspect_ratios": ["16:9", "9:16"],
+              "durations": [4, 6, 8],
+              "estimated_cost_usd": 0.40
+            },
+            {
+              "id": "veo-3.1-fast-generate-001",
+              "name": "Veo 3.1 Fast (高速生成)",
+              "media_type": "video",
+              "protocol": "veo_predict",
+              "capabilities": ["text2video", "img2video", "video_edit", "tvc"],
+              "aspect_ratios": ["16:9", "9:16"],
+              "durations": [4, 6, 8],
+              "estimated_cost_usd": 0.20
+            },
+            {
+              "id": "veo-3.1-lite-generate-001",
+              "name": "Veo 3.1 Lite (低成本轻量)",
+              "media_type": "video",
+              "protocol": "veo_predict",
+              "capabilities": ["text2video", "img2video", "tvc"],
+              "aspect_ratios": ["16:9", "9:16"],
+              "durations": [4, 6, 8],
+              "estimated_cost_usd": 0.10
+            },
+            {
+              "id": "veo-3.0-generate-001",
+              "name": "Veo 3.0 GA",
+              "media_type": "video",
+              "protocol": "veo_predict",
+              "capabilities": ["text2video", "img2video", "tvc"],
+              "aspect_ratios": ["16:9", "9:16"],
+              "durations": [4, 6, 8],
+              "estimated_cost_usd": 0.35
+            },
+            {
+              "id": "imagen-4.0-ultra-generate-001",
+              "name": "Imagen 4 Ultra (极致画质)",
+              "media_type": "image",
+              "protocol": "imagen_predict",
+              "capabilities": ["text2image", "ecommerce"],
+              "aspect_ratios": ["1:1", "3:4", "4:3", "9:16", "16:9"],
+              "estimated_cost_usd": 0.06
+            },
+            {
+              "id": "imagen-4.0-generate-001",
+              "name": "Imagen 4 Standard",
+              "media_type": "image",
+              "protocol": "imagen_predict",
+              "capabilities": ["text2image", "ecommerce"],
+              "aspect_ratios": ["1:1", "3:4", "4:3", "9:16", "16:9"],
+              "estimated_cost_usd": 0.04
+            },
+            {
+              "id": "gemini-2.5-flash-image",
+              "name": "Gemini 2.5 Flash Image (原生图像编辑/多图融合)",
+              "media_type": "image",
+              "protocol": "gemini_image",
+              "capabilities": ["text2image", "image_edit", "ecommerce"],
+              "aspect_ratios": ["1:1", "3:4", "4:3", "4:5", "9:16", "16:9"],
+              "estimated_cost_usd": 0.039
+            },
+            {
+              "id": "gemini-3-pro-image-preview",
+              "name": "Gemini 3 Pro Image (高精度商业修图)",
+              "media_type": "image",
+              "protocol": "gemini_image",
+              "capabilities": ["text2image", "image_edit", "ecommerce"],
+              "aspect_ratios": ["1:1", "3:4", "4:3", "4:5", "9:16", "16:9"],
+              "estimated_cost_usd": 0.08
+            }
+          ]
+        },
+        {
+          "id": "google_vertex_ai",
+          "name": "Google Cloud Vertex AI (企业级 v1)",
+          "description": "Google Cloud 企业级 Vertex AI 接口，支持项目/区域隔离与 OAuth2 Bearer Token，面向更高配额与 SLA。",
+          "base_url": "https://{location}-aiplatform.googleapis.com/v1/projects/{project_id}/locations/{location}/publishers/google",
+          "auth_type": "bearer_token",
+          "endpoints": {
+            "video_generate": "/models/{model}:predictLongRunning",
+            "video_poll": "/models/{model}:fetchPredictOperation",
+            "image_generate_imagen": "/models/{model}:predict",
+            "image_generate_gemini": "/models/{model}:generateContent",
+            "models_list": "/models"
+          },
+          "config_fields": [
+            {
+              "key": "project_id",
+              "label": "GCP Project ID",
+              "type": "text",
+              "required": true,
+              "placeholder": "my-gcp-project-123",
+              "help": "Google Cloud 项目 ID"
+            },
+            {
+              "key": "location",
+              "label": "区域 (Location)",
+              "type": "select",
+              "required": true,
+              "default": "us-central1",
+              "options": ["us-central1", "us-east4", "europe-west4", "asia-northeast1", "global"],
+              "help": "Vertex AI 模型部署区域"
+            },
+            {
+              "key": "access_token",
+              "label": "OAuth2 Access Token / API Key",
+              "type": "password",
+              "required": true,
+              "placeholder": "ya29.a0...",
+              "help": "Vertex AI Bearer Token 或 Express Mode API Key"
+            },
+            {
+              "key": "custom_base_url",
+              "label": "自定义 Endpoint (可选)",
+              "type": "text",
+              "required": false,
+              "placeholder": "留空按区域自动拼接",
+              "help": "如使用私有网关可覆盖默认模板"
+            }
+          ],
+          "models": [
+            {
+              "id": "veo-3.1-generate-001",
+              "name": "Veo 3.1 GA (Vertex AI)",
+              "media_type": "video",
+              "protocol": "veo_predict",
+              "capabilities": ["text2video", "img2video", "video_edit", "tvc"],
+              "aspect_ratios": ["16:9", "9:16"],
+              "durations": [4, 6, 8],
+              "estimated_cost_usd": 0.40
+            },
+            {
+              "id": "veo-3.1-fast-generate-001",
+              "name": "Veo 3.1 Fast GA (Vertex AI)",
+              "media_type": "video",
+              "protocol": "veo_predict",
+              "capabilities": ["text2video", "img2video", "video_edit", "tvc"],
+              "aspect_ratios": ["16:9", "9:16"],
+              "durations": [4, 6, 8],
+              "estimated_cost_usd": 0.20
+            },
+            {
+              "id": "imagen-4.0-ultra-generate-001",
+              "name": "Imagen 4 Ultra (Vertex AI)",
+              "media_type": "image",
+              "protocol": "imagen_predict",
+              "capabilities": ["text2image", "ecommerce"],
+              "aspect_ratios": ["1:1", "3:4", "4:3", "9:16", "16:9"],
+              "estimated_cost_usd": 0.06
+            },
+            {
+              "id": "gemini-2.5-flash-image",
+              "name": "Gemini 2.5 Flash Image (Vertex AI)",
+              "media_type": "image",
+              "protocol": "gemini_image",
+              "capabilities": ["text2image", "image_edit", "ecommerce"],
+              "aspect_ratios": ["1:1", "3:4", "4:3", "4:5", "9:16", "16:9"],
+              "estimated_cost_usd": 0.039
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "openai",
+      "name": "OpenAI (GPT Image / Azure / 兼容聚合)",
+      "vendor": "openai",
+      "docs_url": "https://platform.openai.com/docs/api-reference",
+      "variants": [
+        {
+          "id": "openai_official",
+          "name": "OpenAI 官方 API",
+          "description": "OpenAI 官方标准接口，支持 GPT Image 1.5 / 1 图像生成与多图精准编辑，兼容 Videos 接口（注：官方 Sora API 已下线，仅中转保留）。",
+          "base_url": "https://api.openai.com/v1",
+          "auth_type": "bearer_token",
+          "endpoints": {
+            "image_generate": "/images/generations",
+            "image_edit": "/images/edits",
+            "video_generate": "/videos",
+            "video_poll": "/videos/{task_id}",
+            "video_content": "/videos/{task_id}/content",
+            "models_list": "/models"
+          },
+          "config_fields": [
+            {
+              "key": "api_key",
+              "label": "OpenAI API Key",
+              "type": "password",
+              "required": true,
+              "placeholder": "sk-proj-...",
+              "help": "OpenAI 平台密钥"
+            },
+            {
+              "key": "organization_id",
+              "label": "Organization ID (可选)",
+              "type": "text",
+              "required": false,
+              "placeholder": "org-...",
+              "help": "多组织账号时可指定 OpenAI-Organization 请求头"
+            },
+            {
+              "key": "project_id",
+              "label": "Project ID (可选)",
+              "type": "text",
+              "required": false,
+              "placeholder": "proj_...",
+              "help": "指定 OpenAI-Project 请求头"
+            },
+            {
+              "key": "custom_base_url",
+              "label": "自定义 Base URL (可选)",
+              "type": "text",
+              "required": false,
+              "placeholder": "https://api.openai.com/v1",
+              "help": "使用反代或网关时填写"
+            }
+          ],
+          "models": [
+            {
+              "id": "gpt-image-1.5",
+              "name": "GPT Image 1.5 (最新旗舰生图/修图)",
+              "media_type": "image",
+              "protocol": "openai_images",
+              "capabilities": ["text2image", "image_edit", "ecommerce"],
+              "aspect_ratios": ["1:1", "3:2", "2:3"],
+              "estimated_cost_usd": 0.08
+            },
+            {
+              "id": "gpt-image-1",
+              "name": "GPT Image 1 (高一致性多图编辑)",
+              "media_type": "image",
+              "protocol": "openai_images",
+              "capabilities": ["text2image", "image_edit", "ecommerce"],
+              "aspect_ratios": ["1:1", "3:2", "2:3"],
+              "estimated_cost_usd": 0.06
+            },
+            {
+              "id": "gpt-image-1-mini",
+              "name": "GPT Image 1 Mini (高性价比)",
+              "media_type": "image",
+              "protocol": "openai_images",
+              "capabilities": ["text2image", "image_edit", "ecommerce"],
+              "aspect_ratios": ["1:1", "3:2", "2:3"],
+              "estimated_cost_usd": 0.02
+            },
+            {
+              "id": "dall-e-3",
+              "name": "DALL·E 3 (经典文生图)",
+              "media_type": "image",
+              "protocol": "openai_images",
+              "capabilities": ["text2image", "ecommerce"],
+              "aspect_ratios": ["1:1", "16:9", "9:16"],
+              "estimated_cost_usd": 0.04
+            }
+          ]
+        },
+        {
+          "id": "openai_azure",
+          "name": "Azure OpenAI Service",
+          "description": "微软 Azure OpenAI 企业部署变体，使用 api-key 请求头与 api-version 参数。",
+          "base_url": "https://{resource_name}.openai.azure.com/openai/deployments/{deployment_name}",
+          "auth_type": "azure_api_key",
+          "endpoints": {
+            "image_generate": "/images/generations?api-version={api_version}",
+            "image_edit": "/images/edits?api-version={api_version}",
+            "video_generate": "/videos?api-version={api_version}",
+            "video_poll": "/videos/{task_id}?api-version={api_version}",
+            "models_list": "/models?api-version={api_version}"
+          },
+          "config_fields": [
+            {
+              "key": "resource_name",
+              "label": "Azure Resource Name",
+              "type": "text",
+              "required": true,
+              "placeholder": "my-aoai-resource",
+              "help": "Azure OpenAI 资源名称"
+            },
+            {
+              "key": "deployment_name",
+              "label": "Deployment Name",
+              "type": "text",
+              "required": true,
+              "placeholder": "gpt-image-1",
+              "help": "Azure 模型部署名"
+            },
+            {
+              "key": "api_key",
+              "label": "Azure API Key",
+              "type": "password",
+              "required": true,
+              "placeholder": "32位密钥...",
+              "help": "Azure Portal 中的 Key 1 / Key 2"
+            },
+            {
+              "key": "api_version",
+              "label": "API Version",
+              "type": "text",
+              "required": true,
+              "default": "2025-04-01-preview",
+              "placeholder": "2025-04-01-preview",
+              "help": "Azure OpenAI REST API 版本号"
+            }
+          ],
+          "models": [
+            {
+              "id": "gpt-image-1",
+              "name": "Azure GPT Image 1",
+              "media_type": "image",
+              "protocol": "openai_images",
+              "capabilities": ["text2image", "image_edit", "ecommerce"],
+              "aspect_ratios": ["1:1", "3:2", "2:3"],
+              "estimated_cost_usd": 0.06
+            },
+            {
+              "id": "dall-e-3",
+              "name": "Azure DALL·E 3",
+              "media_type": "image",
+              "protocol": "openai_images",
+              "capabilities": ["text2image", "ecommerce"],
+              "aspect_ratios": ["1:1", "16:9", "9:16"],
+              "estimated_cost_usd": 0.04
+            }
+          ]
+        },
+        {
+          "id": "openai_compatible",
+          "name": "OpenAI 兼容网关 / 第三方聚合 (OneAPI / NewAPI)",
+          "description": "兼容 OpenAI Images & Videos REST 协议的任意聚合网关或自建中转，支持自定义模型列表。",
+          "base_url": "{custom_base_url}",
+          "auth_type": "bearer_token",
+          "endpoints": {
+            "image_generate": "/images/generations",
+            "image_edit": "/images/edits",
+            "video_generate": "/videos",
+            "video_poll": "/videos/{task_id}",
+            "video_content": "/videos/{task_id}/content",
+            "models_list": "/models"
+          },
+          "config_fields": [
+            {
+              "key": "custom_base_url",
+              "label": "网关 Base URL",
+              "type": "text",
+              "required": true,
+              "placeholder": "https://your-gateway.example.com/v1",
+              "help": "以 /v1 结尾的 OpenAI 兼容接口地址"
+            },
+            {
+              "key": "api_key",
+              "label": "API Key",
+              "type": "password",
+              "required": true,
+              "placeholder": "sk-...",
+              "help": "网关签发的 API 密钥"
+            }
+          ],
+          "models": [
+            {
+              "id": "gpt-image-1.5",
+              "name": "GPT Image 1.5 (中转)",
+              "media_type": "image",
+              "protocol": "openai_images",
+              "capabilities": ["text2image", "image_edit", "ecommerce"],
+              "aspect_ratios": ["1:1", "3:2", "2:3"],
+              "estimated_cost_usd": 0.06
+            },
+            {
+              "id": "sora-2",
+              "name": "Sora 2 (兼容网关视频接口)",
+              "media_type": "video",
+              "protocol": "openai_videos",
+              "capabilities": ["text2video", "img2video", "video_edit", "tvc"],
+              "aspect_ratios": ["16:9", "9:16", "1:1"],
+              "durations": [4, 8, 12],
+              "estimated_cost_usd": 0.30
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "aliyun",
+      "name": "阿里云百炼 (DashScope / 通义万相)",
+      "vendor": "aliyun",
+      "docs_url": "https://help.aliyun.com/zh/model-studio/",
+      "variants": [
+        {
+          "id": "aliyun_bailian_cn",
+          "name": "阿里云百炼 · 中国内地 (北京)",
+          "description": "国内主站 DashScope 接口，支持通义万相 2.7/2.6 文生视频、图生视频、参考生视频/视频编辑及万相/Qwen-Image 图像编辑。",
+          "base_url": "https://dashscope.aliyuncs.com/api/v1",
+          "auth_type": "bearer_token",
+          "endpoints": {
+            "video_text2video": "/services/aigc/video-generation/video-synthesis",
+            "video_img2video": "/services/aigc/image2video/video-synthesis",
+            "video_edit": "/services/aigc/video-generation/video-synthesis",
+            "image_generate": "/services/aigc/multimodal-generation/generation",
+            "image_edit": "/services/aigc/image2image/image-synthesis",
+            "task_poll": "/tasks/{task_id}"
+          },
+          "config_fields": [
+            {
+              "key": "api_key",
+              "label": "百炼 API Key",
+              "type": "password",
+              "required": true,
+              "placeholder": "sk-...",
+              "help": "阿里云百炼控制台（中国内地北京地域）获取的 API Key"
+            },
+            {
+              "key": "workspace_id",
+              "label": "业务空间 ID (可选)",
+              "type": "text",
+              "required": false,
+              "placeholder": "llm-xxxx",
+              "help": "子业务空间调用时自动注入 X-DashScope-WorkSpace 请求头"
+            },
+            {
+              "key": "custom_base_url",
+              "label": "自定义 Endpoint (可选)",
+              "type": "text",
+              "required": false,
+              "placeholder": "https://dashscope.aliyuncs.com/api/v1",
+              "help": "留空使用北京地域官方地址"
+            }
+          ],
+          "models": [
+            {
+              "id": "wan2.7-t2v",
+              "name": "通义万相 2.7 文生视频 (2-15s/音画同步)",
+              "media_type": "video",
+              "protocol": "dashscope_video",
+              "capabilities": ["text2video", "tvc"],
+              "aspect_ratios": ["16:9", "9:16", "1:1", "4:3", "3:4"],
+              "durations": [5, 10, 15],
+              "estimated_cost_usd": 0.14
+            },
+            {
+              "id": "wan2.7-i2v",
+              "name": "通义万相 2.7 图生视频 (首帧/首尾帧)",
+              "media_type": "video",
+              "protocol": "dashscope_video",
+              "capabilities": ["img2video", "tvc"],
+              "aspect_ratios": ["16:9", "9:16", "1:1", "4:3", "3:4"],
+              "durations": [5, 10, 15],
+              "estimated_cost_usd": 0.14
+            },
+            {
+              "id": "wan2.7-v2v",
+              "name": "通义万相 2.7 参考生视频 / 视频编辑",
+              "media_type": "video",
+              "protocol": "dashscope_video",
+              "capabilities": ["video_edit", "tvc"],
+              "aspect_ratios": ["16:9", "9:16", "1:1"],
+              "durations": [5, 10],
+              "estimated_cost_usd": 0.18
+            },
+            {
+              "id": "wan2.6-t2v",
+              "name": "通义万相 2.6 文生视频",
+              "media_type": "video",
+              "protocol": "dashscope_video",
+              "capabilities": ["text2video", "tvc"],
+              "aspect_ratios": ["16:9", "9:16", "1:1"],
+              "durations": [5, 10],
+              "estimated_cost_usd": 0.10
+            },
+            {
+              "id": "wan2.6-i2v",
+              "name": "通义万相 2.6 图生视频",
+              "media_type": "video",
+              "protocol": "dashscope_video",
+              "capabilities": ["img2video", "tvc"],
+              "aspect_ratios": ["16:9", "9:16", "1:1"],
+              "durations": [5, 10],
+              "estimated_cost_usd": 0.10
+            },
+            {
+              "id": "wan2.7-image",
+              "name": "通义万相 2.7 图像生成与编辑",
+              "media_type": "image",
+              "protocol": "dashscope_image",
+              "capabilities": ["text2image", "image_edit", "ecommerce"],
+              "aspect_ratios": ["1:1", "3:4", "4:3", "9:16", "16:9"],
+              "estimated_cost_usd": 0.03
+            },
+            {
+              "id": "qwen-image-edit",
+              "name": "Qwen-Image-Edit (指令修图/电商换背景)",
+              "media_type": "image",
+              "protocol": "dashscope_image_edit",
+              "capabilities": ["image_edit", "ecommerce"],
+              "aspect_ratios": ["1:1", "3:4", "4:3", "9:16", "16:9"],
+              "estimated_cost_usd": 0.025
+            },
+            {
+              "id": "qwen-image-plus",
+              "name": "Qwen-Image-Plus (中文文字渲染/海报)",
+              "media_type": "image",
+              "protocol": "dashscope_image",
+              "capabilities": ["text2image", "ecommerce"],
+              "aspect_ratios": ["1:1", "3:4", "4:3", "9:16", "16:9"],
+              "estimated_cost_usd": 0.025
+            }
+          ]
+        },
+        {
+          "id": "aliyun_bailian_intl",
+          "name": "阿里云百炼 · 国际站 (新加坡)",
+          "description": "阿里云国际站新加坡地域 Endpoint，注意需使用国际站签发的 API Key（跨地域不可混用）。",
+          "base_url": "https://dashscope-intl.aliyuncs.com/api/v1",
+          "auth_type": "bearer_token",
+          "endpoints": {
+            "video_text2video": "/services/aigc/video-generation/video-synthesis",
+            "video_img2video": "/services/aigc/image2video/video-synthesis",
+            "video_edit": "/services/aigc/video-generation/video-synthesis",
+            "image_generate": "/services/aigc/multimodal-generation/generation",
+            "image_edit": "/services/aigc/image2image/image-synthesis",
+            "task_poll": "/tasks/{task_id}"
+          },
+          "config_fields": [
+            {
+              "key": "api_key",
+              "label": "国际站 API Key",
+              "type": "password",
+              "required": true,
+              "placeholder": "sk-...",
+              "help": "新加坡国际站 Model Studio 获取的 API Key"
+            },
+            {
+              "key": "workspace_id",
+              "label": "Workspace ID (可选)",
+              "type": "text",
+              "required": false,
+              "placeholder": "llm-xxxx",
+              "help": "国际站业务空间 ID"
+            }
+          ],
+          "models": [
+            {
+              "id": "wan2.7-t2v",
+              "name": "Wan 2.7 Text-to-Video (Intl)",
+              "media_type": "video",
+              "protocol": "dashscope_video",
+              "capabilities": ["text2video", "tvc"],
+              "aspect_ratios": ["16:9", "9:16", "1:1"],
+              "durations": [5, 10, 15],
+              "estimated_cost_usd": 0.14
+            },
+            {
+              "id": "wan2.7-i2v",
+              "name": "Wan 2.7 Image-to-Video (Intl)",
+              "media_type": "video",
+              "protocol": "dashscope_video",
+              "capabilities": ["img2video", "tvc"],
+              "aspect_ratios": ["16:9", "9:16", "1:1"],
+              "durations": [5, 10, 15],
+              "estimated_cost_usd": 0.14
+            },
+            {
+              "id": "wan2.7-v2v",
+              "name": "Wan 2.7 Reference/Video Edit (Intl)",
+              "media_type": "video",
+              "protocol": "dashscope_video",
+              "capabilities": ["video_edit", "tvc"],
+              "aspect_ratios": ["16:9", "9:16", "1:1"],
+              "durations": [5, 10],
+              "estimated_cost_usd": 0.18
+            },
+            {
+              "id": "wan2.7-image",
+              "name": "Wan 2.7 Image Gen & Edit (Intl)",
+              "media_type": "image",
+              "protocol": "dashscope_image",
+              "capabilities": ["text2image", "image_edit", "ecommerce"],
+              "aspect_ratios": ["1:1", "3:4", "4:3", "9:16", "16:9"],
+              "estimated_cost_usd": 0.03
+            }
+          ]
+        },
+        {
+          "id": "aliyun_bailian_maas",
+          "name": "阿里云百炼 · 专属业务空间 MaaS (2026 新域)",
+          "description": "百炼 2026 新版专属业务空间域名 ({workspace_id}.{region}.maas.aliyuncs.com)，适合企业隔离与高并发场景。",
+          "base_url": "https://{workspace_id}.{region}.maas.aliyuncs.com/api/v1",
+          "auth_type": "bearer_token",
+          "endpoints": {
+            "video_text2video": "/services/aigc/video-generation/video-synthesis",
+            "video_img2video": "/services/aigc/image2video/video-synthesis",
+            "video_edit": "/services/aigc/video-generation/video-synthesis",
+            "image_generate": "/services/aigc/multimodal-generation/generation",
+            "image_edit": "/services/aigc/image2image/image-synthesis",
+            "task_poll": "/tasks/{task_id}"
+          },
+          "config_fields": [
+            {
+              "key": "workspace_id",
+              "label": "业务空间 ID (WorkspaceId)",
+              "type": "text",
+              "required": true,
+              "placeholder": "ws-xxxxxxxx",
+              "help": "用于拼接专属 MaaS 域名"
+            },
+            {
+              "key": "region",
+              "label": "地域 (Region)",
+              "type": "select",
+              "required": true,
+              "default": "ap-southeast-1",
+              "options": ["cn-beijing", "ap-southeast-1", "us-east-1"],
+              "help": "选择业务空间所在地域"
+            },
+            {
+              "key": "api_key",
+              "label": "百炼 API Key",
+              "type": "password",
+              "required": true,
+              "placeholder": "sk-...",
+              "help": "对应业务空间签发的 API Key"
+            }
+          ],
+          "models": [
+            {
+              "id": "wan2.7-t2v",
+              "name": "万相 2.7 T2V (MaaS)",
+              "media_type": "video",
+              "protocol": "dashscope_video",
+              "capabilities": ["text2video", "tvc"],
+              "aspect_ratios": ["16:9", "9:16", "1:1"],
+              "durations": [5, 10, 15],
+              "estimated_cost_usd": 0.14
+            },
+            {
+              "id": "wan2.7-i2v",
+              "name": "万相 2.7 I2V (MaaS)",
+              "media_type": "video",
+              "protocol": "dashscope_video",
+              "capabilities": ["img2video", "tvc"],
+              "aspect_ratios": ["16:9", "9:16", "1:1"],
+              "durations": [5, 10, 15],
+              "estimated_cost_usd": 0.14
+            },
+            {
+              "id": "wan2.7-v2v",
+              "name": "万相 2.7 V2V/视频编辑 (MaaS)",
+              "media_type": "video",
+              "protocol": "dashscope_video",
+              "capabilities": ["video_edit", "tvc"],
+              "aspect_ratios": ["16:9", "9:16", "1:1"],
+              "durations": [5, 10],
+              "estimated_cost_usd": 0.18
+            },
+            {
+              "id": "wan2.7-image",
+              "name": "万相 2.7 图像生成与编辑 (MaaS)",
+              "media_type": "image",
+              "protocol": "dashscope_image",
+              "capabilities": ["text2image", "image_edit", "ecommerce"],
+              "aspect_ratios": ["1:1", "3:4", "4:3", "9:16", "16:9"],
+              "estimated_cost_usd": 0.03
+            }
+          ]
+        },
+        {
+          "id": "aliyun_bailian_compatible",
+          "name": "阿里云百炼 · OpenAI 兼容模式",
+          "description": "百炼 OpenAI 兼容端点 (/compatible-mode/v1)，可直接对接标准图像与文本接口。",
+          "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+          "auth_type": "bearer_token",
+          "endpoints": {
+            "image_generate": "/images/generations",
+            "image_edit": "/images/edits",
+            "models_list": "/models"
+          },
+          "config_fields": [
+            {
+              "key": "api_key",
+              "label": "百炼 API Key",
+              "type": "password",
+              "required": true,
+              "placeholder": "sk-...",
+              "help": "阿里云百炼 API Key"
+            },
+            {
+              "key": "custom_base_url",
+              "label": "兼容模式地址 (可选)",
+              "type": "text",
+              "required": false,
+              "placeholder": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+              "help": "国际站可改为 https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+            }
+          ],
+          "models": [
+            {
+              "id": "qwen-image-plus",
+              "name": "Qwen-Image-Plus (OpenAI 兼容)",
+              "media_type": "image",
+              "protocol": "openai_images",
+              "capabilities": ["text2image", "ecommerce"],
+              "aspect_ratios": ["1:1", "3:4", "4:3", "9:16", "16:9"],
+              "estimated_cost_usd": 0.025
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
