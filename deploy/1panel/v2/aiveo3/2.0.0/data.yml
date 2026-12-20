@@ -1,0 +1,45 @@
+additionalProperties:
+  formFields:
+    - default: 5000
+      edit: true
+      envKey: PANEL_APP_PORT_HTTP
+      label:
+        en: Port
+        zh: 监听端口
+      labelEn: Port
+      labelZh: 监听端口
+      required: true
+      rule: paramPort
+      type: number
+    - default: admin
+      edit: true
+      envKey: ADMIN_USERNAME
+      label:
+        en: Admin Username
+        zh: 初始管理员账号
+      labelEn: Admin Username
+      labelZh: 初始管理员账号
+      required: true
+      type: text
+    - default: AIVeo3@Admin2026
+      edit: true
+      envKey: ADMIN_PASSWORD
+      label:
+        en: Admin Password
+        zh: 初始管理员密码
+      labelEn: Admin Password
+      labelZh: 初始管理员密码
+      random: true
+      required: true
+      type: password
+    - default: ""
+      edit: true
+      envKey: JWT_SECRET
+      label:
+        en: JWT Secret
+        zh: 会话签名密钥 (JWT Secret)
+      labelEn: JWT Secret
+      labelZh: 会话签名密钥 (JWT Secret)
+      random: true
+      required: true
+      type: password

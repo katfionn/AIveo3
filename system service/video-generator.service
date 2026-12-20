@@ -1,13 +1,14 @@
 [Unit]
-Description=Gunicorn instance for video generator
+Description=AIVeo3 Studio v2.0 Multi-Provider AI Platform
 After=network.target
 
 [Service]
-User=root
-Group=root
-WorkingDirectory=/home/AIveo3
-ExecStart=/usr/bin/python3 /usr/local/bin/gunicorn --workers 4 --bind 0.0.0.0:5000 app:app
+Type=simple
+WorkingDirectory=/opt/AIveo3/AIveo3_backend
+EnvironmentFile=/opt/AIveo3/.env
+ExecStart=/opt/AIveo3/.venv/bin/gunicorn -w 2 --threads 4 --timeout 300 -b 0.0.0.0:5000 app:app
 Restart=always
+RestartSec=5
 
 [Install]
 WantedBy=multi-user.target

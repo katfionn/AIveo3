@@ -1,0 +1,13 @@
+.git
+.github
+.venv
+venv
+__pycache__
+*.pyc
+.env
+data
+AIveo3_backend/data
+AIveo3_backend/logs
+AIveo3_backend/videos
+AIveo3_backend/images
+deploy/1panel

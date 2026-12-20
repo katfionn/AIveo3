@@ -1,0 +1,22 @@
+name: AIVeo3
+tags:
+  - AI
+  - 工具
+title: AIVeo3 Studio
+type: tool
+description: 多服务商 AI 视频与电商视觉创作平台（支持 Google / OpenAI / 阿里云百炼、毛玻璃工作台与 WebDAV）
+additionalProperties:
+  key: aiveo3
+  name: AIVeo3 Studio
+  tags:
+    - AI
+    - Tool
+  shortDescZh: 多服务商 AI 视频、图像编辑、TVC 广告与全球电商图创作平台
+  shortDescEn: Multi-provider AI video, image editing, TVC, and global e-commerce studio
+  type: tool
+  crossVersionUpdate: true
+  limit: 0
+  recommend: 0
+  website: https://github.com/katfionn/AIveo3
+  github: https://github.com/katfionn/AIveo3
+  document: https://github.com/katfionn/AIveo3/blob/main/Readme_chs.md

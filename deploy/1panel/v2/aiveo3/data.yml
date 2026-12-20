@@ -1,0 +1,21 @@
+additionalProperties:
+  key: aiveo3
+  name: AIVeo3 Studio
+  tags:
+    - AI
+    - Tool
+  shortDescZh: 多服务商 AI 视频、图像编辑、TVC 广告与全球电商图创作平台
+  shortDescEn: Multi-provider AI video, image editing, TVC, and global e-commerce studio
+  description:
+    en: Multi-provider AI video/image studio supporting Google (Gemini API & Vertex AI), OpenAI (Official/Azure/Compatible), Aliyun Bailian (CN/Intl/MaaS), structured TVC & Global E-Commerce workflows, WebDAV storage offload, and LLM observability.
+    zh: 多服务商 AI 视频与电商视觉创作平台，动态适配 Google、OpenAI、阿里云百炼及其多变体接口，提供毛玻璃工作台、TVC 合成、全球电商合规产品图、10 轮自动会话总结与 WebDAV 挂载存储。
+  type: tool
+  crossVersionUpdate: true
+  limit: 0
+  recommend: 0
+  website: https://github.com/katfionn/AIveo3
+  github: https://github.com/katfionn/AIveo3
+  document: https://github.com/katfionn/AIveo3/blob/main/Readme_chs.md
+  architectures:
+    - amd64
+    - arm64
