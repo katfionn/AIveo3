@@ -1,0 +1,296 @@
+"""Asynchronous task runner coordinating provider execution, real timing, media storage, and telemetry."""
+
+import concurrent.futures
+import json
+import time
+import uuid
+from typing import Any, Dict, List, Optional
+
+import db
+import provider_registry
+from adapters import create_adapter
+from adapters.base import GenerationRequest
+from services import media_service, session_service, telemetry
+
+EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=6)
+
+
+def submit_task(
+    *,
+    user: Dict[str, Any],
+    client_ip: str,
+    session_id: str,
+    mode: str,
+    account_id: str,
+    model_id: str,
+    prompt: str,
+    negative_prompt: str = "",
+    aspect_ratio: str = "16:9",
+    duration_sec: int = 5,
+    reference_media_ids: Optional[List[str]] = None,
+    source_media_id: Optional[str] = None,
+    last_frame_media_id: Optional[str] = None,
+    structured_input: Optional[Dict[str, Any]] = None,
+    use_session_context: bool = True,
+) -> Dict[str, Any]:
+    account = db.get_provider_account(account_id)
+    if not account or not account["is_enabled"]:
+        raise ValueError("所选服务商账号不存在或已禁用")
+
+    variant = provider_registry.get_variant(account["variant_id"])
+    if not variant:
+        raise ValueError(f"未知的服务商变体: {account['variant_id']}")
+
+    model_meta = provider_registry.get_model_meta(account["variant_id"], model_id)
+    if not model_meta:
+        raise ValueError(f"模型 {model_id} 不属于当前服务商变体 {variant['name']}")
+
+    if mode not in model_meta.get("capabilities", []):
+        raise ValueError(f"模型 {model_id} 不支持当前功能模式 ({mode})")
+
+    task_id = str(uuid.uuid4())
+    now = db.utc_now_iso()
+
+    with db.db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO generation_tasks (
+                id, user_id, session_id, mode, provider, variant_id, account_id, model_id,
+                prompt, structured_input_json, status, progress, source_media_id, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 5, ?, ?)
+            """,
+            (
+                task_id,
+                user["id"],
+                session_id,
+                mode,
+                variant["vendor"],
+                variant["id"],
+                account["id"],
+                model_id,
+                prompt,
+                json.dumps(structured_input or {}, ensure_ascii=False),
+                source_media_id,
+                now,
+            ),
+        )
+
+    session_service.append_session_turn(
+        session_id=session_id,
+        role="user",
+        mode=mode,
+        prompt=prompt,
+        structured_payload=structured_input,
+        task_id=task_id,
+    )
+
+    effective_prompt = (
+        session_service.build_context_prompt(session_id, prompt) if use_session_context else prompt
+    )
+
+    EXECUTOR.submit(
+        _execute_task_worker,
+        task_id=task_id,
+        user=user,
+        client_ip=client_ip,
+        session_id=session_id,
+        mode=mode,
+        account=account,
+        variant=variant,
+        model_meta=model_meta,
+        effective_prompt=effective_prompt,
+        raw_prompt=prompt,
+        negative_prompt=negative_prompt,
+        aspect_ratio=aspect_ratio,
+        duration_sec=duration_sec,
+        reference_media_ids=reference_media_ids or [],
+        source_media_id=source_media_id,
+        last_frame_media_id=last_frame_media_id,
+    )
+
+    return get_task(task_id)
+
+
+def _update_task(task_id: str, **fields: Any) -> None:
+    if not fields:
+        return
+    cols = ", ".join(f"{k} = ?" for k in fields.keys())
+    vals = list(fields.values()) + [task_id]
+    with db.db_session() as conn:
+        conn.execute(f"UPDATE generation_tasks SET {cols} WHERE id = ?", vals)
+
+
+def _execute_task_worker(
+    *,
+    task_id: str,
+    user: Dict[str, Any],
+    client_ip: str,
+    session_id: str,
+    mode: str,
+    account: Dict[str, Any],
+    variant: Dict[str, Any],
+    model_meta: Dict[str, Any],
+    effective_prompt: str,
+    raw_prompt: str,
+    negative_prompt: str,
+    aspect_ratio: str,
+    duration_sec: int,
+    reference_media_ids: List[str],
+    source_media_id: Optional[str],
+    last_frame_media_id: Optional[str],
+) -> None:
+    t0 = time.time()
+    _update_task(task_id, status="running", progress=10, started_at=db.utc_now_iso())
+
+    endpoint_url = ""
+    try:
+        ref_paths: List[str] = []
+        for mid in reference_media_ids:
+            if mid:
+                local_p, _ = media_service.ensure_local_file(mid)
+                ref_paths.append(local_p)
+
+        source_video_path = None
+        if source_media_id:
+            src_p, src_rec = media_service.ensure_local_file(source_media_id)
+            if src_rec["media_type"] == "video":
+                source_video_path = src_p
+            elif src_p not in ref_paths:
+                ref_paths.insert(0, src_p)
+
+        last_frame_path = None
+        if last_frame_media_id:
+            last_frame_path, _ = media_service.ensure_local_file(last_frame_media_id)
+
+        gen_req = GenerationRequest(
+            mode=mode,
+            model_id=model_meta["id"],
+            prompt=effective_prompt,
+            negative_prompt=negative_prompt,
+            aspect_ratio=aspect_ratio,
+            duration_sec=duration_sec,
+            reference_images=ref_paths,
+            source_video_path=source_video_path,
+            last_frame_image=last_frame_path,
+        )
+
+        general_cfg = db.get_setting("general")
+        poll_interval = int(general_cfg.get("poll_interval_sec", 5))
+        timeout_sec = int(general_cfg.get("task_timeout_sec", 600))
+
+        adapter = create_adapter(variant, account["credentials"])
+
+        def _on_progress(pct: int, _msg: str) -> None:
+            _update_task(task_id, progress=min(99, max(10, int(pct))))
+
+        result = adapter.generate(
+            gen_req,
+            model_meta,
+            poll_interval=poll_interval,
+            timeout_sec=timeout_sec,
+            progress_cb=_on_progress,
+        )
+        endpoint_url = result.endpoint_url
+
+        saved_media = media_service.save_media_bytes(
+            user_id=user["id"],
+            content=result.content_bytes,
+            media_type=result.media_type,
+            mime_type=result.mime_type,
+            session_id=session_id,
+        )
+
+        duration_ms = int((time.time() - t0) * 1000)
+        _update_task(
+            task_id,
+            status="succeeded",
+            progress=100,
+            result_media_id=saved_media["id"],
+            finished_at=db.utc_now_iso(),
+            duration_ms=duration_ms,
+        )
+        session_service.attach_media_to_task_message(task_id, saved_media["id"])
+
+        telemetry.record_api_log(
+            client_ip=client_ip,
+            user_id=user["id"],
+            username=user["username"],
+            session_id=session_id,
+            task_id=task_id,
+            mode=mode,
+            provider=variant["vendor"],
+            variant_id=variant["id"],
+            account_name=account["name"],
+            model_id=model_meta["id"],
+            endpoint_url=endpoint_url,
+            request_summary=raw_prompt[:500],
+            response_summary=result.response_summary,
+            http_status=result.http_status,
+            status="success",
+            latency_ms=duration_ms,
+            ttft_ms=result.ttft_ms,
+            prompt_tokens=result.prompt_tokens,
+            completion_tokens=result.completion_tokens,
+            total_tokens=result.total_tokens,
+            estimated_cost_usd=float(model_meta.get("estimated_cost_usd", 0.0)),
+        )
+
+        session_service.maybe_summarize_session(
+            session_id,
+            force=False,
+            client_ip=client_ip,
+            user_id=user["id"],
+            username=user["username"],
+        )
+
+    except Exception as exc:
+        duration_ms = int((time.time() - t0) * 1000)
+        err_msg = str(exc)
+        _update_task(
+            task_id,
+            status="failed",
+            progress=100,
+            error_message=err_msg,
+            finished_at=db.utc_now_iso(),
+            duration_ms=duration_ms,
+        )
+        telemetry.record_api_log(
+            client_ip=client_ip,
+            user_id=user["id"],
+            username=user["username"],
+            session_id=session_id,
+            task_id=task_id,
+            mode=mode,
+            provider=variant["vendor"],
+            variant_id=variant["id"],
+            account_name=account["name"],
+            model_id=model_meta["id"],
+            endpoint_url=endpoint_url,
+            request_summary=raw_prompt[:500],
+            response_summary="",
+            http_status=500,
+            status="error",
+            latency_ms=duration_ms,
+            error_detail=err_msg,
+        )
+
+
+def get_task(task_id: str, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    with db.db_session() as conn:
+        if user_id:
+            row = conn.execute(
+                "SELECT * FROM generation_tasks WHERE id = ? AND user_id = ?",
+                (task_id, user_id),
+            ).fetchone()
+        else:
+            row = conn.execute("SELECT * FROM generation_tasks WHERE id = ?", (task_id,)).fetchone()
+    if not row:
+        return None
+    item = dict(row)
+    item["structured_input"] = json.loads(item.pop("structured_input_json", "{}") or "{}")
+    if item.get("result_media_id"):
+        rec = media_service.get_media_record(item["result_media_id"])
+        item["media"] = media_service.format_media_record(rec)
+    else:
+        item["media"] = None
+    return item

@@ -1,0 +1,299 @@
+"""Comprehensive automated test suite for AIVeo3 Studio v2.0."""
+
+import base64
+import io
+import os
+import sys
+import time
+from unittest.mock import MagicMock, patch
+
+import pytest
+from PIL import Image
+
+BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if BACKEND_DIR not in sys.path:
+    sys.path.insert(0, BACKEND_DIR)
+
+
+def _make_png_bytes(width: int = 320, height: int = 240, noisy: bool = False) -> bytes:
+    buf = io.BytesIO()
+    if noisy:
+        raw = os.urandom(width * height * 3)
+        img = Image.frombytes("RGB", (width, height), raw)
+    else:
+        img = Image.new("RGB", (width, height), color=(40, 120, 240))
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("AIVEO3_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("AIVEO3_DB_PATH", str(data_dir / "test.db"))
+    monkeypatch.setenv("ADMIN_USERNAME", "testadmin")
+    monkeypatch.setenv("ADMIN_PASSWORD", "SecretPass123!")
+    monkeypatch.setenv("JWT_SECRET", "unit-test-jwt-secret-key-2026-super-long-32bytes")
+
+    import app as app_module
+
+    flask_app = app_module.create_app()
+    flask_app.config["TESTING"] = True
+    with flask_app.test_client() as c:
+        yield c
+
+
+def _login(client, username="testadmin", password="SecretPass123!"):
+    resp = client.post("/api/auth/login", json={"username": username, "password": password})
+    assert resp.status_code == 200
+    token = resp.get_json()["token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_health_and_auth_rbac(client):
+    assert client.get("/api/health").status_code == 200
+    assert client.get("/api/auth/me").status_code == 401
+
+    admin_hdr = _login(client)
+    me = client.get("/api/auth/me", headers=admin_hdr).get_json()
+    assert me["user"]["username"] == "testadmin"
+    assert me["user"]["role"] == "admin"
+
+    r = client.post(
+        "/api/admin/users",
+        headers=admin_hdr,
+        json={"username": "creator1", "password": "UserPass123!", "role": "user", "display_name": "Creator"},
+    )
+    assert r.status_code == 201
+
+    user_hdr = _login(client, "creator1", "UserPass123!")
+    assert client.get("/api/admin/metrics", headers=user_hdr).status_code == 403
+    assert client.get("/api/studio/capabilities", headers=user_hdr).status_code == 200
+
+
+def test_dynamic_provider_catalog_variants_and_capability_filtering(client):
+    import provider_registry
+
+    admin_hdr = _login(client)
+    catalog = client.get("/api/admin/providers/catalog", headers=admin_hdr).get_json()
+    vendors = {p["vendor"] for p in catalog["providers"]}
+    assert vendors == {"google", "openai", "aliyun"}
+
+    variant_counts = {p["vendor"]: len(p["variants"]) for p in catalog["providers"]}
+    assert variant_counts["google"] >= 2
+    assert variant_counts["openai"] >= 3
+    assert variant_counts["aliyun"] >= 4
+
+    v_vertex = provider_registry.get_variant("google_vertex_ai")
+    vertex_url = provider_registry.resolve_endpoint(
+        v_vertex,
+        {"project_id": "demo-proj", "location": "us-central1"},
+        "video_generate",
+        model="veo-3.1-generate-001",
+    )
+    assert "us-central1-aiplatform.googleapis.com/v1/projects/demo-proj/locations/us-central1" in vertex_url
+
+    v_azure = provider_registry.get_variant("openai_azure")
+    azure_url = provider_registry.resolve_endpoint(
+        v_azure,
+        {"resource_name": "my-res", "deployment_name": "gpt-img", "api_version": "2025-04-01-preview"},
+        "image_generate",
+    )
+    assert "my-res.openai.azure.com/openai/deployments/gpt-img/images/generations?api-version=2025-04-01-preview" in azure_url
+
+    v_maas = provider_registry.get_variant("aliyun_bailian_maas")
+    maas_url = provider_registry.resolve_endpoint(
+        v_maas,
+        {"workspace_id": "ws-123", "region": "ap-southeast-1"},
+        "video_text2video",
+    )
+    assert "ws-123.ap-southeast-1.maas.aliyuncs.com/api/v1/services/aigc/video-generation/video-synthesis" in maas_url
+
+    r1 = client.post(
+        "/api/admin/accounts",
+        headers=admin_hdr,
+        json={
+            "name": "Google Main",
+            "variant_id": "google_gemini_api",
+            "credentials": {"api_key": "AIzaSy-test-key"},
+        },
+    )
+    assert r1.status_code == 201
+
+    r2 = client.post(
+        "/api/admin/accounts",
+        headers=admin_hdr,
+        json={
+            "name": "OpenAI Main",
+            "variant_id": "openai_official",
+            "credentials": {"api_key": "sk-proj-test-key"},
+        },
+    )
+    assert r2.status_code == 201
+
+    vid_models = client.get("/api/models?capability=video_edit", headers=admin_hdr).get_json()["models"]
+    assert len(vid_models) >= 1
+    assert all("video_edit" in m["capabilities"] for m in vid_models)
+    assert all(m["provider"] != "openai" for m in vid_models)
+
+    eco_models = client.get("/api/models?capability=ecommerce", headers=admin_hdr).get_json()["models"]
+    assert any(m["provider"] == "openai" for m in eco_models)
+    assert all("ecommerce" in m["capabilities"] for m in eco_models)
+
+
+def test_tvc_and_ecommerce_structured_validation_and_policies(client):
+    admin_hdr = _login(client)
+    presets = client.get("/api/studio/presets", headers=admin_hdr).get_json()
+    assert len(presets["ecommerce"]["platforms"]) >= 8
+    assert any(m["id"] == "ru_cis" for m in presets["ecommerce"]["markets"])
+    assert any(m["id"] == "me_gcc" for m in presets["ecommerce"]["markets"])
+
+    acc_id = client.post(
+        "/api/admin/accounts",
+        headers=admin_hdr,
+        json={"name": "Google", "variant_id": "google_gemini_api", "credentials": {"api_key": "k"}},
+    ).get_json()["id"]
+
+    bad_tvc = client.post(
+        "/api/generate",
+        headers=admin_hdr,
+        json={"mode": "tvc", "account_id": acc_id, "model_id": "veo-3.1-generate-001", "structured": {}},
+    )
+    assert bad_tvc.status_code == 400
+    assert "必填" in bad_tvc.get_json()["error"]
+
+    bad_eco = client.post(
+        "/api/generate",
+        headers=admin_hdr,
+        json={"mode": "ecommerce", "account_id": acc_id, "model_id": "gemini-2.5-flash-image", "structured": {}},
+    )
+    assert bad_eco.status_code == 400
+
+
+def test_media_upload_thumbnail_and_webdav_offload_pullback(client):
+    admin_hdr = _login(client)
+
+    client.put(
+        "/api/admin/settings/webdav",
+        headers=admin_hdr,
+        json={
+            "enabled": True,
+            "url": "https://dav.mock.local/dav",
+            "username": "u",
+            "password": "p",
+            "remote_dir": "/aiveo3_test",
+            "threshold_mb": 0.1,
+            "delete_local_after_upload": True,
+        },
+    )
+
+    png_bytes = _make_png_bytes(512, 512, noisy=True)
+    assert len(png_bytes) > 120 * 1024
+    mock_dav_store = {}
+
+    def fake_upload(self, local_path, remote_path, mime_type="application/octet-stream"):
+        with open(local_path, "rb") as f:
+            mock_dav_store[remote_path] = f.read()
+        return True
+
+    def fake_download(self, remote_path, local_dest):
+        with open(local_dest, "wb") as f:
+            f.write(mock_dav_store[remote_path])
+        return local_dest
+
+    with patch("services.webdav_client.WebDAVClient.upload_file", new=fake_upload), patch(
+        "services.webdav_client.WebDAVClient.download_file", new=fake_download
+    ):
+        up = client.post(
+            "/api/media/upload",
+            headers=admin_hdr,
+            data={"file": (io.BytesIO(png_bytes), "product.png")},
+            content_type="multipart/form-data",
+        )
+        assert up.status_code == 201
+        media = up.get_json()["media"]
+        assert media["storage_type"] == "webdav"
+        assert media["thumb_url"] is not None
+
+        thumb_resp = client.get(media["thumb_url"], headers=admin_hdr)
+        assert thumb_resp.status_code == 200
+        assert thumb_resp.mimetype == "image/webp"
+        assert len(thumb_resp.data) < len(png_bytes)
+
+        file_resp = client.get(media["file_url"], headers=admin_hdr)
+        assert file_resp.status_code == 200
+        assert file_resp.data == png_bytes
+
+
+def test_end_to_end_generation_telemetry_and_session_summarization(client):
+    admin_hdr = _login(client)
+    acc_id = client.post(
+        "/api/admin/accounts",
+        headers=admin_hdr,
+        json={"name": "OpenAI", "variant_id": "openai_official", "credentials": {"api_key": "sk-test"}},
+    ).get_json()["id"]
+
+    client.put(
+        "/api/admin/settings/summarizer",
+        headers=admin_hdr,
+        json={
+            "enabled": True,
+            "base_url": "https://sum.mock.local/v1",
+            "api_key": "sk-sum",
+            "model": "gpt-4o-mini",
+            "max_turns_before_summary": 2,
+        },
+    )
+
+    sess_id = client.post("/api/sessions", headers=admin_hdr, json={"title": "测试会话"}).get_json()["session"]["id"]
+    fake_png_b64 = base64.b64encode(_make_png_bytes(512, 512)).decode("ascii")
+
+    def fake_requests_post(url, *args, **kwargs):
+        resp = MagicMock()
+        resp.status_code = 200
+        if "images/generations" in url:
+            resp.json.return_value = {
+                "data": [{"b64_json": fake_png_b64}],
+                "usage": {"input_tokens": 120, "output_tokens": 250, "total_tokens": 370},
+            }
+        elif "chat/completions" in url:
+            resp.json.return_value = {
+                "choices": [{"message": {"content": "摘要：用户正在创作赛博朋克玻璃质感产品海报。"}}],
+                "usage": {"prompt_tokens": 80, "completion_tokens": 30, "total_tokens": 110},
+            }
+        else:
+            resp.json.return_value = {}
+        return resp
+
+    with patch("requests.post", side_effect=fake_requests_post):
+        for i in range(2):
+            gen = client.post(
+                "/api/generate",
+                headers={**admin_hdr, "X-Forwarded-For": "203.0.113.42"},
+                json={
+                    "mode": "text2image",
+                    "account_id": acc_id,
+                    "model_id": "gpt-image-1.5",
+                    "session_id": sess_id,
+                    "prompt": f"第 {i+1} 轮：赛博朋克玻璃质感产品海报",
+                },
+            )
+            assert gen.status_code == 202
+            tid = gen.get_json()["task"]["id"]
+            for _ in range(40):
+                st = client.get(f"/api/tasks/{tid}", headers=admin_hdr).get_json()["task"]
+                if st["status"] in ("succeeded", "failed"):
+                    break
+                time.sleep(0.05)
+            assert st["status"] == "succeeded"
+            assert st["media"]["thumb_url"] is not None
+
+    sess_detail = client.get(f"/api/sessions/{sess_id}", headers=admin_hdr).get_json()
+    assert "赛博朋克" in sess_detail["session"]["context_summary"]
+    assert sess_detail["session"]["summarized_turn_count"] == 2
+
+    metrics = client.get("/api/admin/metrics", headers=admin_hdr).get_json()
+    assert metrics["total_calls"] >= 3
+    assert metrics["total_tokens"] == 370 * 2 + 110
+    assert any(ip["ip"] == "203.0.113.42" for ip in metrics["top_ips"])
