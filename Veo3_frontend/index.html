@@ -2,10 +2,19 @@
 <html lang="zh-CN" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#060913" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="AIVeo3" />
+  <meta name="description" content="AIVeo3 Studio 多服务商 AI 视频生成、图像编辑、TVC 制片与全球电商产品图工作台" />
   <title>AIVeo3 Studio · 多模态创作与模型管理平台</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/png" href="/assets/logo.png" />
-  <link rel="stylesheet" href="/styles/glass-theme.css" />
+  <link rel="shortcut icon" type="image/png" href="/assets/logo.png" />
+  <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png" />
+  <link rel="preload" href="/styles/glass-theme.css?v=2.1.1" as="style" />
+  <link rel="stylesheet" href="/styles/glass-theme.css?v=2.1.1" />
 </head>
 <body>
   <!-- GPU-Composited Volumetric Ray-Traced Ambient Backdrop -->
@@ -19,13 +28,13 @@
   </div>
 
   <!-- Toast Container -->
-  <div id="toast-container" class="toast-container"></div>
+  <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
 
   <!-- Login View -->
   <section id="login-view" class="login-shell hidden">
     <div class="glass-card login-card">
       <div class="login-brand">
-        <img src="/assets/logo.png" alt="AIVeo3" class="brand-logo-lg" onerror="this.style.display='none'" />
+        <img src="/assets/logo.png" alt="AIVeo3" class="brand-logo-lg" width="48" height="48" onerror="this.style.display='none'" />
         <div>
           <h1 class="brand-title">AIVeo3 Studio</h1>
           <p class="brand-sub">多服务商视频与电商视觉创作工作台</p>
@@ -48,153 +57,337 @@
 
   <!-- Authenticated App Shell -->
   <div id="app-shell" class="app-shell hidden">
-    <!-- Top Glass Navigation Bar -->
-    <header class="top-bar glass-panel">
+    <!-- Morphing Fixed Top Glass Navigation Bar -->
+    <header id="top-glass-bar" class="top-bar glass-panel">
       <div class="top-bar-left">
-        <img src="/assets/logo.png" alt="Logo" class="brand-logo-sm" onerror="this.style.display='none'" />
-        <span id="site-title" class="top-brand-name">AIVeo3 Studio</span>
-        <nav class="main-nav">
-          <button id="nav-studio-btn" class="nav-pill active" data-view="studio">创作工作台</button>
-          <button id="nav-admin-btn" class="nav-pill hidden" data-view="admin">管理后台</button>
-        </nav>
-      </div>
-      <div class="top-bar-right">
-        <button id="eco-mode-btn" class="btn-ghost btn-sm" title="切换光线追踪性能模式">
-          <span id="eco-mode-label">✦ 光追特效：标准</span>
-        </button>
-        <div class="user-chip">
-          <span id="user-avatar" class="avatar-dot">A</span>
-          <div class="user-meta">
-            <span id="user-display-name" class="user-name">Admin</span>
-            <span id="user-role-badge" class="role-tag">管理员</span>
+        <!-- Mobile Drawer Hamburger -->
+        <button id="mobile-drawer-btn" class="btn-icon mobile-only" aria-label="打开会话抽屉">☰</button>
+
+        <!-- Default Brand Area -->
+        <div id="top-bar-brand" class="brand-cluster">
+          <img src="/assets/logo.png" alt="Logo" class="brand-logo-sm" width="30" height="30" onerror="this.style.display='none'" />
+          <span id="site-title" class="top-brand-name">AIVeo3 Studio</span>
+        </div>
+
+        <!-- Morphing Scrolled Context Title -->
+        <div id="top-bar-scrolled-title" class="scrolled-title-cluster hidden">
+          <button id="scrolled-back-btn" class="btn-icon btn-sm hidden" aria-label="返回">←</button>
+          <div class="scrolled-title-text">
+            <span id="scrolled-title-main" class="scrolled-main">新创作会话</span>
+            <span id="scrolled-title-sub" class="scrolled-sub">创作工作台</span>
           </div>
         </div>
-        <button id="logout-btn" class="btn-ghost btn-sm">退出</button>
+      </div>
+
+      <div class="top-bar-right">
+        <!-- Split Oval Pill: + 新会话 | 历史对话 (Desktop) -->
+        <div id="top-split-pill" class="split-oval-pill desktop-only">
+          <button id="top-new-session-btn" class="split-pill-left" type="button">+ 新会话</button>
+          <span class="split-divider"></span>
+          <button id="top-history-btn" class="split-pill-right" type="button" title="历史会话">历史</button>
+        </div>
+
+        <!-- Mobile Quick New Session -->
+        <button id="mobile-new-session-btn" class="btn-primary btn-sm mobile-only" type="button">+ 新会话</button>
+
+        <!-- Fixed Account Pill + Dropdown -->
+        <div class="account-menu-wrap" id="account-menu-wrap">
+          <button id="account-menu-btn" class="user-chip" type="button" aria-haspopup="menu" aria-expanded="false">
+            <span id="user-avatar" class="avatar-dot">A</span>
+            <span id="user-display-name" class="user-name desktop-only">Admin</span>
+            <span id="user-role-badge" class="role-tag desktop-only">管理员</span>
+            <span class="chevron-icon desktop-only">▾</span>
+          </button>
+
+          <div id="account-dropdown" class="account-dropdown glass-card hidden" role="menu">
+            <div class="dropdown-user-header">
+              <strong id="dd-user-name">Admin</strong>
+              <span id="dd-user-role" class="pill-badge">管理员</span>
+            </div>
+            <button id="nav-studio-btn" class="dropdown-item" type="button" role="menuitem">
+              <span>✦ 创作工作台</span>
+            </button>
+            <button id="nav-portfolio-btn" class="dropdown-item" type="button" role="menuitem">
+              <span>❖ 作品集画廊</span>
+              <span id="portfolio-count-badge" class="pill-badge">0</span>
+            </button>
+            <button id="nav-admin-btn" class="dropdown-item hidden" type="button" role="menuitem">
+              <span>⚙ 管理后台</span>
+            </button>
+            <button id="eco-mode-btn" class="dropdown-item" type="button" role="menuitem">
+              <span id="eco-mode-label">✧ 光追特效：标准</span>
+            </button>
+            <button id="pwa-install-btn" class="dropdown-item hidden" type="button" role="menuitem">
+              <span>⬇ 安装到桌面 (PWA)</span>
+            </button>
+            <div class="dropdown-sep"></div>
+            <button id="logout-btn" class="dropdown-item danger" type="button" role="menuitem">
+              <span>⎋ 退出登录</span>
+            </button>
+          </div>
+        </div>
       </div>
     </header>
 
-    <!-- Studio View -->
-    <main id="studio-view" class="studio-layout">
-      <!-- Left Session Sidebar -->
-      <aside class="session-sidebar glass-panel">
-        <div class="sidebar-header">
-          <h3>历史会话</h3>
-          <button id="new-session-btn" class="btn-primary btn-xs">+ 新会话</button>
+    <!-- Studio Conversational Waterfall View -->
+    <main id="studio-view" class="waterfall-shell">
+      <div class="waterfall-header">
+        <div>
+          <h1 id="active-session-title" class="waterfall-title">新创作会话</h1>
+          <p id="active-session-sub" class="muted-text">多服务商实时协同 · 程序化缩略图秒开与按需回源</p>
         </div>
-        <div id="session-list" class="session-list"></div>
-        <div class="sidebar-footer glass-subcard">
-          <div class="summary-meta-row">
-            <span class="muted-label">上下文记忆</span>
-            <span id="session-turn-badge" class="pill-badge">0 轮</span>
+        <div class="waterfall-header-actions desktop-only">
+          <button id="header-portfolio-btn" class="btn-ghost btn-sm" type="button">❖ 作品集</button>
+          <button id="refresh-session-btn" class="btn-ghost btn-sm" type="button">↻ 刷新</button>
+        </div>
+      </div>
+
+      <!-- Borderless Conversational Waterfall Feed (Oldest -> Newest at Bottom, Infinite Scroll) -->
+      <section id="timeline-feed" class="waterfall-feed" aria-label="创作对话流"></section>
+
+      <!-- Fixed Bottom Morphing Studio Composer -->
+      <div id="morph-composer" class="composer-dock">
+        <div class="glass-card composer-sheet">
+          <!-- Top Row: Categorized Capability Groups + Submodes + Model Pill -->
+          <div class="composer-toolbar">
+            <div class="cap-groups" id="cap-group-tabs" role="tablist">
+              <button type="button" class="group-pill active" data-group="video">视频创作</button>
+              <button type="button" class="group-pill" data-group="image">图像创作</button>
+              <button type="button" class="group-pill" data-group="commercial">商业工作流</button>
+            </div>
+            <div class="submode-pills" id="submode-pills"></div>
+            <div class="model-select-pill">
+              <select id="model-select" class="glass-select compact-select" aria-label="选择模型"></select>
+            </div>
           </div>
-          <p id="session-summary-preview" class="summary-preview">当前会话暂无压缩摘要，超过 10 轮将自动触发总结。</p>
-          <button id="manual-summarize-btn" class="btn-ghost btn-xs btn-block">立即总结上下文</button>
+
+          <div id="no-model-warning" class="alert-banner hidden">
+            当前功能模式暂无可用模型。请联系管理员前往「管理后台 → 服务商与模型配置」添加支持该能力的服务商账号。
+          </div>
+
+          <!-- Dynamic Form Fields (Structured TVC / Global E-Commerce / Video Edit / Image Edit / Prompt) -->
+          <form id="studio-form" class="composer-form">
+            <div id="mode-form-fields" class="mode-fields-area"></div>
+            <div class="composer-submit-row">
+              <span id="composer-mode-hint" class="muted-text composer-hint desktop-only"></span>
+              <button type="submit" id="studio-submit-btn" class="btn-primary touch-target">↑ 开始生成</button>
+            </div>
+          </form>
         </div>
+      </div>
+    </main>
+
+    <!-- Portfolio / Gallery View -->
+    <main id="portfolio-view" class="portfolio-shell hidden">
+      <div class="waterfall-header">
+        <div class="portfolio-title-row">
+          <button id="portfolio-back-btn" class="btn-ghost btn-sm" type="button">← 返回工作台</button>
+          <div>
+            <h1 class="waterfall-title">作品集画廊</h1>
+            <p class="muted-text">跨会话检索全部视频、图像与商业合规作品，点击可预览或跳转原会话</p>
+          </div>
+        </div>
+      </div>
+      <div class="portfolio-filter-bar glass-panel">
+        <div class="cap-groups" id="portfolio-cat-tabs">
+          <button type="button" class="group-pill active" data-cat="all">全部类型</button>
+          <button type="button" class="group-pill" data-cat="video">视频作品</button>
+          <button type="button" class="group-pill" data-cat="image">图像作品</button>
+          <button type="button" class="group-pill" data-cat="commercial">商业合规</button>
+        </div>
+        <input id="portfolio-search-input" class="glass-input portfolio-search" type="search" placeholder="搜索提示词、会话或模型..." />
+      </div>
+      <section id="portfolio-grid" class="portfolio-grid"></section>
+    </main>
+
+    <!-- Admin Console View (Desktop 2-Column + Mobile Android AOSP Settings Hub & Drill-Down) -->
+    <main id="admin-view" class="admin-layout hidden">
+      <aside class="admin-sidebar glass-panel desktop-only-block">
+        <div class="sidebar-header">
+          <h3>后台管理</h3>
+          <button id="admin-back-studio-btn" class="btn-ghost btn-xs" type="button">← 工作台</button>
+        </div>
+        <nav class="admin-nav" id="admin-nav" aria-label="管理后台导航">
+          <button class="admin-nav-btn active" data-tab="overview" type="button">总览与调用日志</button>
+          <button class="admin-nav-btn" data-tab="providers" type="button">服务商与模型配置</button>
+          <button class="admin-nav-btn" data-tab="media" type="button">媒体资源库</button>
+          <button class="admin-nav-btn" data-tab="webdav" type="button">WebDAV 挂载存储</button>
+          <button class="admin-nav-btn" data-tab="users" type="button">用户账号管理</button>
+        </nav>
       </aside>
 
-      <!-- Center Workspace -->
-      <section class="studio-main">
-        <!-- Capability Mode Switcher -->
-        <div class="mode-bar glass-panel" id="mode-bar"></div>
-
-        <div class="studio-grid">
-          <!-- Composer Panel -->
-          <div class="glass-card composer-panel">
-            <div class="panel-header">
-              <div>
-                <h2 id="composer-title">文生视频</h2>
-                <p id="composer-subtitle" class="muted-text">根据当前模式自动筛选支持该能力的已配置模型</p>
-              </div>
-              <div class="model-picker-wrap">
-                <label class="micro-label" for="model-select">可用模型（随模式联动）</label>
-                <select id="model-select" class="glass-select"></select>
-              </div>
-            </div>
-
-            <div id="no-model-warning" class="alert-banner hidden">
-              当前功能模式暂无可用模型。请联系管理员前往「管理后台 → 服务商配置」添加支持该能力的服务商账号。
-            </div>
-
-            <!-- Dynamic Form Container (Changes per mode) -->
-            <form id="studio-form" class="form-stack">
-              <div id="mode-form-fields"></div>
-
-              <div class="composer-footer">
-                <label class="checkbox-inline">
-                  <input type="checkbox" id="use-context-toggle" checked />
-                  <span>继承当前会话上下文记忆</span>
-                </label>
-                <button type="submit" id="studio-submit-btn" class="btn-primary">开始生成</button>
-              </div>
-            </form>
+      <!-- Mobile Android AOSP-Style Categorized Settings Hub -->
+      <section id="admin-mobile-hub" class="aosp-settings-hub mobile-only-block hidden" aria-label="移动端系统设置">
+        <div class="aosp-top-header">
+          <button id="aosp-exit-admin-btn" class="aosp-back-btn" type="button" aria-label="返回工作台">←</button>
+          <div>
+            <h1 class="aosp-page-title">设置与管理后台</h1>
+            <p class="muted-text">服务商配置、监控日志、存储与成员管理</p>
           </div>
+        </div>
 
-          <!-- Session Timeline & Asset Gallery -->
-          <div class="glass-card timeline-panel">
-            <div class="panel-header">
-              <div>
-                <h2 id="active-session-title">当前会话作品流</h2>
-                <p class="muted-text">默认加载程序化压缩缩略图 + Shimmer 骨架屏，点击按需流式拉取原件</p>
-              </div>
-              <button id="refresh-session-btn" class="btn-ghost btn-sm">刷新</button>
-            </div>
-            <div id="timeline-feed" class="timeline-feed"></div>
+        <div class="aosp-group">
+          <div class="aosp-group-label">运行监控与资产</div>
+          <div class="aosp-card glass-card">
+            <button class="aosp-row" data-aosp-tab="overview" type="button">
+              <span class="aosp-icon aosp-icon-blue">📊</span>
+              <span class="aosp-row-text">
+                <span class="aosp-row-title">总览与调用日志</span>
+                <span class="aosp-row-sub" id="aosp-sub-overview">查看 IP、延迟、Token 与调用明细</span>
+              </span>
+              <span class="aosp-chevron">›</span>
+            </button>
+            <button class="aosp-row" data-aosp-tab="media" type="button">
+              <span class="aosp-icon aosp-icon-indigo">🗂</span>
+              <span class="aosp-row-text">
+                <span class="aosp-row-title">全站媒体资源库</span>
+                <span class="aosp-row-sub" id="aosp-sub-media">本地缓存与 WebDAV 云端作品管理</span>
+              </span>
+              <span class="aosp-chevron">›</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="aosp-group">
+          <div class="aosp-group-label">AI 服务与存储</div>
+          <div class="aosp-card glass-card">
+            <button class="aosp-row" data-aosp-tab="providers" type="button">
+              <span class="aosp-icon aosp-icon-amber">⚡</span>
+              <span class="aosp-row-text">
+                <span class="aosp-row-title">服务商与模型配置</span>
+                <span class="aosp-row-sub" id="aosp-sub-providers">Google / OpenAI / 阿里云百炼 动态变体</span>
+              </span>
+              <span class="aosp-chevron">›</span>
+            </button>
+            <button class="aosp-row" data-aosp-tab="webdav" type="button">
+              <span class="aosp-icon aosp-icon-purple">☁</span>
+              <span class="aosp-row-text">
+                <span class="aosp-row-title">WebDAV 挂载存储</span>
+                <span class="aosp-row-sub" id="aosp-sub-webdav">大文件阈值自动卸载与按需回源</span>
+              </span>
+              <span class="aosp-chevron">›</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="aosp-group">
+          <div class="aosp-group-label">账号与安全</div>
+          <div class="aosp-card glass-card">
+            <button class="aosp-row" data-aosp-tab="users" type="button">
+              <span class="aosp-icon aosp-icon-emerald">👤</span>
+              <span class="aosp-row-text">
+                <span class="aosp-row-title">用户账号管理</span>
+                <span class="aosp-row-sub" id="aosp-sub-users">成员创建、角色权限与密码重置</span>
+              </span>
+              <span class="aosp-chevron">›</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="aosp-group">
+          <div class="aosp-group-label">显示与应用体验</div>
+          <div class="aosp-card glass-card">
+            <button class="aosp-row" id="aosp-eco-toggle-row" type="button">
+              <span class="aosp-icon aosp-icon-teal">✧</span>
+              <span class="aosp-row-text">
+                <span class="aosp-row-title">光追渲染特效</span>
+                <span class="aosp-row-sub" id="aosp-sub-eco">标准模式（点击切换省电模式）</span>
+              </span>
+              <span class="aosp-pill" id="aosp-eco-pill">标准</span>
+            </button>
+            <button class="aosp-row hidden" id="aosp-pwa-install-row" type="button">
+              <span class="aosp-icon aosp-icon-blue">⬇</span>
+              <span class="aosp-row-text">
+                <span class="aosp-row-title">安装为桌面应用 (PWA)</span>
+                <span class="aosp-row-sub">添加到主屏幕获得原生全屏体验</span>
+              </span>
+              <span class="aosp-chevron">›</span>
+            </button>
           </div>
         </div>
       </section>
-    </main>
 
-    <!-- Admin Console View -->
-    <main id="admin-view" class="admin-layout hidden">
-      <aside class="admin-sidebar glass-panel">
-        <div class="sidebar-header">
-          <h3>后台管理</h3>
-        </div>
-        <nav class="admin-nav" id="admin-nav">
-          <button class="admin-nav-btn active" data-tab="overview">总览与调用日志</button>
-          <button class="admin-nav-btn" data-tab="providers">服务商与模型配置</button>
-          <button class="admin-nav-btn" data-tab="summarizer">会话总结模型</button>
-          <button class="admin-nav-btn" data-tab="webdav">WebDAV 挂载存储</button>
-          <button class="admin-nav-btn" data-tab="users">用户账号管理</button>
-        </nav>
-      </aside>
+      <!-- Mobile Android AOSP Subpage Sticky Back Bar -->
+      <div id="admin-mobile-subbar" class="aosp-subbar glass-panel mobile-only-flex hidden">
+        <button id="aosp-subbar-back-btn" class="aosp-back-btn" type="button" aria-label="返回设置分类">←</button>
+        <div class="aosp-subbar-title" id="aosp-subbar-title">总览与调用日志</div>
+      </div>
+
       <section class="admin-content" id="admin-content"></section>
     </main>
   </div>
 
-  <!-- Media Lightbox Modal (On-demand full video/image viewer + WebDAV pull) -->
+  <!-- Slide-Over Session Drawer (Desktop History + Mobile Left Drawer) -->
+  <div id="session-drawer-backdrop" class="drawer-backdrop hidden">
+    <aside class="session-drawer glass-card" aria-label="历史会话列表">
+      <div class="drawer-header">
+        <h3>历史会话</h3>
+        <div style="display:flex;gap:8px;">
+          <button id="drawer-new-session-btn" class="btn-primary btn-xs" type="button">+ 新会话</button>
+          <button id="drawer-close-btn" class="btn-ghost btn-xs" type="button">✕</button>
+        </div>
+      </div>
+      <div id="session-list" class="session-list"></div>
+      <div class="drawer-footer">
+        <button id="drawer-portfolio-btn" class="btn-ghost btn-sm" type="button">❖ 作品集</button>
+        <button id="drawer-admin-btn" class="btn-ghost btn-sm hidden" type="button">⚙ 后台</button>
+        <button id="drawer-eco-btn" class="btn-ghost btn-sm" type="button">✧ 特效</button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Media Lightbox Modal (On-demand full video/image viewer + WebDAV pull + Quick Edit) -->
   <div id="media-modal" class="modal-backdrop hidden">
     <div class="glass-card modal-dialog modal-lg">
       <div class="modal-header">
         <div>
-          <h3 id="modal-media-title">媒体预览</h3>
+          <h3 id="modal-media-title">高清媒体预览</h3>
           <span id="modal-media-meta" class="muted-text"></span>
         </div>
-        <button id="modal-close-btn" class="btn-ghost btn-sm">关闭 ✕</button>
+        <button id="modal-close-btn" class="btn-ghost btn-sm" type="button">关闭 ✕</button>
       </div>
       <div id="modal-media-body" class="modal-media-body"></div>
       <div class="modal-footer">
-        <button id="modal-edit-btn" class="btn-primary btn-sm">直接编辑此作品</button>
+        <button id="modal-edit-btn" class="btn-primary btn-sm" type="button">直接编辑此作品</button>
         <a id="modal-download-btn" class="btn-ghost btn-sm" download>下载高清原件</a>
       </div>
     </div>
   </div>
 
-  <!-- Log Detail Modal -->
+  <!-- Structured Human-Readable Log Inspector Modal -->
   <div id="log-modal" class="modal-backdrop hidden">
     <div class="glass-card modal-dialog">
       <div class="modal-header">
-        <h3>调用日志详情</h3>
-        <button id="log-modal-close" class="btn-ghost btn-sm">关闭 ✕</button>
+        <h3 id="log-modal-title">调用日志详情</h3>
+        <div style="display:flex;gap:8px;">
+          <button id="log-raw-toggle-btn" class="btn-ghost btn-xs" type="button">原始 JSON</button>
+          <button id="log-modal-close" class="btn-ghost btn-sm" type="button">关闭 ✕</button>
+        </div>
       </div>
-      <pre id="log-modal-body" class="code-box"></pre>
+      <div id="log-modal-structured" class="log-structured-body"></div>
+      <pre id="log-modal-body" class="code-box hidden"></pre>
     </div>
   </div>
 
-  <script src="/js/raytrace.js"></script>
-  <script src="/js/api.js"></script>
-  <script src="/js/studio.js"></script>
-  <script src="/js/admin.js"></script>
-  <script src="/js/main.js"></script>
+  <!-- Global Logout Confirmation Modal -->
+  <div id="logout-modal" class="modal-backdrop hidden">
+    <div class="glass-card modal-dialog modal-sm">
+      <div class="modal-header">
+        <h3>确认退出登录？</h3>
+        <button id="logout-cancel-x" class="btn-ghost btn-xs" type="button">✕</button>
+      </div>
+      <p class="muted-text">退出后需要重新输入账号密码登录，您的历史会话与作品数据均安全保存在服务端。</p>
+      <div class="modal-footer">
+        <button id="logout-cancel-btn" class="btn-ghost btn-sm" type="button">取消</button>
+        <button id="logout-confirm-btn" class="btn-primary btn-danger btn-sm" type="button">确认退出</button>
+      </div>
+    </div>
+  </div>
+
+  <script defer src="/js/raytrace.js?v=2.1.0"></script>
+  <script defer src="/js/api.js?v=2.1.0"></script>
+  <script defer src="/js/studio.js?v=2.1.0"></script>
+  <script defer src="/js/admin.js?v=2.1.1"></script>
+  <script defer src="/js/main.js?v=2.1.1"></script>
 </body>
 </html>

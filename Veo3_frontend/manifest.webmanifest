@@ -1,0 +1,59 @@
+{
+  "name": "AIVeo3 Studio · 多模态创作与模型管理平台",
+  "short_name": "AIVeo3",
+  "description": "多服务商 AI 视频生成、图像编辑、TVC 制片与全球电商产品图创作工作台",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#060913",
+  "theme_color": "#060913",
+  "lang": "zh-CN",
+  "categories": ["productivity", "multimedia", "photo"],
+  "icons": [
+    {
+      "src": "/assets/logo.png",
+      "sizes": "200x200",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "文生视频",
+      "short_name": "视频",
+      "url": "/?mode=text2video",
+      "icons": [{ "src": "/assets/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "TVC 制片",
+      "short_name": "TVC",
+      "url": "/?mode=tvc",
+      "icons": [{ "src": "/assets/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "全球电商图",
+      "short_name": "电商图",
+      "url": "/?mode=ecommerce",
+      "icons": [{ "src": "/assets/icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}
