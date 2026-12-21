@@ -21,7 +21,7 @@ COPY AIveo3_backend /app/AIveo3_backend
 COPY Veo3_frontend /app/Veo3_frontend
 COPY AIveo3_Logo.png /app/AIveo3_Logo.png
 
-RUN mkdir -p /app/data
+RUN python3 /app/AIveo3_backend/scripts/generate_assets.py && mkdir -p /app/data
 
 EXPOSE 5000
 

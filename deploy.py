@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AIVeo3 Studio — Interactive Foolproof TUI Deployment Wizard (Rich + ANSI Fallback)."""
+"""AIVeo3 Studio v2.1 — Interactive Foolproof TUI Deployment Wizard (Rich + ANSI Fallback)."""
 
 import os
 import secrets
@@ -7,7 +7,6 @@ import shutil
 import socket
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent
@@ -31,16 +30,16 @@ def print_banner() -> None:
     if HAS_RICH:
         console.print(
             Panel.fit(
-                "[bold cyan]AIVeo3 Studio v2.0[/bold cyan]\n"
+                "[bold cyan]AIVeo3 Studio v2.1[/bold cyan]\n"
                 "[dim]多服务商 AI 视频与电商视觉平台 · 傻瓜式交互部署向导[/dim]\n"
-                "支持 Google / OpenAI / 阿里云百炼 · 毛玻璃工作台 · WebDAV · 1Panel",
+                "支持 Google / OpenAI / 阿里云百炼 · PWA 毛玻璃工作台 · 静默上下文 · WebDAV · 1Panel",
                 border_style="bright_blue",
                 padding=(1, 3),
             )
         )
     else:
         print("=" * 64)
-        print("  AIVeo3 Studio v2.0 — 傻瓜式交互部署向导")
+        print("  AIVeo3 Studio v2.1 — 傻瓜式交互部署向导")
         print("=" * 64)
 
 
@@ -105,7 +104,24 @@ def run_env_checks() -> dict:
     return checks
 
 
-def write_env_file(port: int, admin_user: str, admin_pass: str, jwt_secret: str) -> None:
+def ensure_assets() -> None:
+    script = BACKEND_DIR / "scripts" / "generate_assets.py"
+    if script.exists():
+        subprocess.run([sys.executable, str(script)], capture_output=True)
+
+
+def write_env_file(
+    port: int,
+    admin_user: str,
+    admin_pass: str,
+    jwt_secret: str,
+    context_memory: bool = True,
+    summary_enabled: bool = False,
+    summary_base_url: str = "https://api.openai.com/v1",
+    summary_api_key: str = "",
+    summary_model: str = "gpt-4o-mini",
+    summary_max_turns: int = 10,
+) -> None:
     content = (
         f"PORT={port}\n"
         f"HOST=0.0.0.0\n"
@@ -116,6 +132,13 @@ def write_env_file(port: int, admin_user: str, admin_pass: str, jwt_secret: str)
         f"AIVEO3_DATA_DIR={ROOT_DIR / 'data'}\n"
         f"MAX_UPLOAD_MB=256\n"
         f"GUNICORN_WORKERS=2\n"
+        f"CONTEXT_MEMORY_ENABLED={'true' if context_memory else 'false'}\n"
+        f"CONTEXT_SUMMARY_ENABLED={'true' if summary_enabled else 'false'}\n"
+        f"CONTEXT_SUMMARY_BASE_URL={summary_base_url}\n"
+        f"CONTEXT_SUMMARY_API_KEY={summary_api_key}\n"
+        f"CONTEXT_SUMMARY_MODEL={summary_model}\n"
+        f"CONTEXT_SUMMARY_MAX_TURNS={max(2, min(10, summary_max_turns))}\n"
+        f"CONTEXT_SUMMARY_SYSTEM_PROMPT=\n"
     )
     ENV_FILE.write_text(content, encoding="utf-8")
     if HAS_RICH:
@@ -154,6 +177,8 @@ def deploy_source_venv(port: int) -> bool:
     r = subprocess.run(pip_bin + ["install", "-r", str(BACKEND_DIR / "requirements.txt")])
     if r.returncode != 0:
         return False
+
+    ensure_assets()
 
     start_cmd = [
         py_bin,
@@ -223,7 +248,32 @@ def main() -> int:
     admin_pass = ask_text("管理员密码 (ADMIN_PASSWORD)", default=default_pass)
     jwt_secret = secrets.token_hex(32)
 
-    write_env_file(port, admin_user, admin_pass, jwt_secret)
+    context_memory = ask_confirm("是否启用后台静默会话上下文记忆？(不在界面显示)", default=True)
+    summary_enabled = False
+    summary_base_url = "https://api.openai.com/v1"
+    summary_api_key = ""
+    summary_model = "gpt-4o-mini"
+    summary_max_turns = 10
+    if context_memory and ask_confirm("是否配置后台静默自动总结模型？(OpenAI 兼容 API)", default=False):
+        summary_enabled = True
+        summary_base_url = ask_text("总结模型 API Base URL", default=summary_base_url)
+        summary_api_key = ask_text("总结模型 API Key", default="", password=True)
+        summary_model = ask_text("总结模型名称", default=summary_model)
+        max_turns_str = ask_text("自动总结轮数阈值 (2-10)", default="10")
+        summary_max_turns = int(max_turns_str) if max_turns_str.isdigit() else 10
+
+    write_env_file(
+        port,
+        admin_user,
+        admin_pass,
+        jwt_secret,
+        context_memory=context_memory,
+        summary_enabled=summary_enabled,
+        summary_base_url=summary_base_url,
+        summary_api_key=summary_api_key,
+        summary_model=summary_model,
+        summary_max_turns=summary_max_turns,
+    )
 
     default_mode = "1" if checks["docker_compose"] else "2"
     if HAS_RICH:
@@ -239,6 +289,7 @@ def main() -> int:
     elif mode == "2":
         ok = deploy_source_venv(port)
     else:
+        ensure_assets()
         generate_systemd_unit(port)
 
     if ok and HAS_RICH:
@@ -248,7 +299,7 @@ def main() -> int:
                 f"访问地址: [bold cyan]http://127.0.0.1:{port}[/bold cyan]\n"
                 f"管理员账号: [bold]{admin_user}[/bold]\n"
                 f"管理员密码: [bold]{admin_pass}[/bold]\n"
-                f"提示: 登录后点击顶部「管理后台」即可动态添加 Google / OpenAI / 阿里云百炼账号。",
+                f"提示: 登录后点击右上角头像进入「管理后台」，即可动态添加 Google / OpenAI / 阿里云百炼账号。",
                 border_style="green",
             )
         )

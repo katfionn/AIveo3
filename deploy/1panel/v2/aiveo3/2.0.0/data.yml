@@ -43,3 +43,73 @@ additionalProperties:
       random: true
       required: true
       type: password
+    - default: "true"
+      edit: true
+      envKey: CONTEXT_MEMORY_ENABLED
+      label:
+        en: Context Memory Enabled
+        zh: 启用静默会话上下文记忆
+      labelEn: Context Memory Enabled
+      labelZh: 启用静默会话上下文记忆
+      required: false
+      type: select
+      values:
+        - label: 开启 (true)
+          value: "true"
+        - label: 关闭 (false)
+          value: "false"
+    - default: "false"
+      edit: true
+      envKey: CONTEXT_SUMMARY_ENABLED
+      label:
+        en: Silent Context Summarization
+        zh: 启用静默上下文自动总结
+      labelEn: Silent Context Summarization
+      labelZh: 启用静默上下文自动总结
+      required: false
+      type: select
+      values:
+        - label: 关闭 (false)
+          value: "false"
+        - label: 开启 (true)
+          value: "true"
+    - default: https://api.openai.com/v1
+      edit: true
+      envKey: CONTEXT_SUMMARY_BASE_URL
+      label:
+        en: Summary API Base URL (OpenAI-Compatible)
+        zh: 总结模型 API 地址 (OpenAI 兼容)
+      labelEn: Summary API Base URL (OpenAI-Compatible)
+      labelZh: 总结模型 API 地址 (OpenAI 兼容)
+      required: false
+      type: text
+    - default: ""
+      edit: true
+      envKey: CONTEXT_SUMMARY_API_KEY
+      label:
+        en: Summary API Key
+        zh: 总结模型 API Key
+      labelEn: Summary API Key
+      labelZh: 总结模型 API Key
+      required: false
+      type: password
+    - default: gpt-4o-mini
+      edit: true
+      envKey: CONTEXT_SUMMARY_MODEL
+      label:
+        en: Summary Model Name
+        zh: 总结模型名称
+      labelEn: Summary Model Name
+      labelZh: 总结模型名称
+      required: false
+      type: text
+    - default: 10
+      edit: true
+      envKey: CONTEXT_SUMMARY_MAX_TURNS
+      label:
+        en: Summary Trigger Max Turns (2-10)
+        zh: 自动总结轮数阈值 (2-10)
+      labelEn: Summary Trigger Max Turns (2-10)
+      labelZh: 自动总结轮数阈值 (2-10)
+      required: false
+      type: number
