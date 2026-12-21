@@ -1,4 +1,4 @@
-"""Comprehensive automated test suite for AIVeo3 Studio v2.2."""
+"""Comprehensive automated test suite for AIVeo3 Studio v2.3."""
 
 import base64
 import io
@@ -56,7 +56,7 @@ def _login(client, username="testadmin", password="SecretPass123!"):
 def test_health_pwa_and_auth_rbac(client):
     health = client.get("/api/health")
     assert health.status_code == 200
-    assert health.get_json()["version"] == "2.2.0"
+    assert health.get_json()["version"] == "2.3.0"
     assert client.get("/api/auth/me").status_code == 401
 
     # Verify PWA endpoints
@@ -442,3 +442,155 @@ def test_live_model_fetch_unavailable_error_and_legacy_v1_compat(client, tmp_pat
     assert logs_res.status_code == 200
     items = logs_res.get_json()["items"]
     assert any(lg.get("is_legacy") is True for lg in items)
+
+
+def test_v23_provider_edit_secret_preservation_and_model_mapping(client):
+    import db
+
+    admin_hdr = _login(client)
+    create_res = client.post(
+        "/api/admin/accounts",
+        headers=admin_hdr,
+        json={
+            "name": "OpenAI Primary",
+            "variant_id": "openai_official",
+            "credentials": {"api_key": "sk-super-secret-original-9999"},
+            "enabled_models": ["gpt-image-1.5"],
+            "models_catalog": [
+                {"id": "gpt-image-1.5", "name": "GPT Image 1.5", "capabilities": ["text2image", "ecommerce"]}
+            ],
+        },
+    )
+    assert create_res.status_code == 201
+    acc_id = create_res.get_json()["id"]
+
+    # GET single account returns masked credentials + extra_config + models_catalog
+    detail = client.get(f"/api/admin/accounts/{acc_id}", headers=admin_hdr)
+    assert detail.status_code == 200
+    acc = detail.get_json()["account"]
+    assert acc["name"] == "OpenAI Primary"
+    assert acc["credentials"]["api_key"] != "sk-super-secret-original-9999"
+    assert "****" in acc["credentials"]["api_key"] or "..." in acc["credentials"]["api_key"]
+
+    # PUT edits name, priority, extra_config, per-model alias/cost/caps while preserving original secret
+    upd = client.put(
+        f"/api/admin/accounts/{acc_id}",
+        headers=admin_hdr,
+        json={
+            "name": "OpenAI Enterprise Gateway",
+            "priority": 10,
+            "is_enabled": True,
+            "credentials": {"api_key": ""},
+            "extra_config": {
+                "base_url_override": "https://gateway.example.com/v1",
+                "timeout_sec": 180,
+                "max_concurrency": 12,
+                "proxy_url": "http://127.0.0.1:7890",
+                "custom_headers": {"X-Tenant": "studio-pro"},
+                "notes": "Production route",
+                "is_default": True,
+            },
+            "enabled_models": ["gpt-image-1.5", "sora-2-pro"],
+            "models_catalog": [
+                {
+                    "id": "gpt-image-1.5",
+                    "name": "旗舰电商图模型",
+                    "capabilities": ["text2image", "image_edit", "ecommerce"],
+                    "estimated_cost_usd": 0.04,
+                },
+                {
+                    "id": "sora-2-pro",
+                    "name": "Sora 2 Pro",
+                    "capabilities": ["text2video", "tvc"],
+                    "estimated_cost_usd": 0.25,
+                },
+            ],
+        },
+    )
+    assert upd.status_code == 200
+
+    # Verify secret preserved in DB & extra_config + custom_base_url synced
+    raw_acc = db.get_provider_account(acc_id, include_secrets=True)
+    assert raw_acc["name"] == "OpenAI Enterprise Gateway"
+    assert raw_acc["priority"] == 10
+    assert raw_acc["credentials"]["api_key"] == "sk-super-secret-original-9999"
+    assert raw_acc["credentials"]["custom_base_url"] == "https://gateway.example.com/v1"
+    assert raw_acc["extra_config"]["timeout_sec"] == 180
+    assert raw_acc["extra_config"]["max_concurrency"] == 12
+    assert raw_acc["extra_config"]["is_default"] is True
+    assert len(raw_acc["models_catalog"]) == 2
+    assert any(m["id"] == "sora-2-pro" and m["estimated_cost_usd"] == 0.25 for m in raw_acc["models_catalog"])
+
+
+def test_v23_waterfall_display_prompt_separation_and_input_media(client):
+    admin_hdr = _login(client)
+    acc_id = client.post(
+        "/api/admin/accounts",
+        headers=admin_hdr,
+        json={
+            "name": "OpenAI Ecom",
+            "variant_id": "openai_official",
+            "credentials": {"api_key": "sk-ecom"},
+            "enabled_models": ["gpt-image-1.5"],
+        },
+    ).get_json()["id"]
+
+    # Upload product image
+    up = client.post(
+        "/api/media/upload",
+        headers=admin_hdr,
+        data={"file": (io.BytesIO(_make_png_bytes(256, 256)), "bottle.png")},
+        content_type="multipart/form-data",
+    )
+    assert up.status_code == 201
+    prod_media_id = up.get_json()["media"]["id"]
+
+    sess_id = client.post("/api/sessions", headers=admin_hdr, json={"title": "电商分离测试"}).get_json()["session"]["id"]
+    fake_png_b64 = base64.b64encode(_make_png_bytes(256, 256)).decode("ascii")
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {
+        "data": [{"b64_json": fake_png_b64}],
+        "usage": {"input_tokens": 50, "output_tokens": 100, "total_tokens": 150},
+    }
+
+    with patch("requests.post", return_value=mock_resp):
+        gen = client.post(
+            "/api/generate",
+            headers=admin_hdr,
+            json={
+                "mode": "ecommerce",
+                "account_id": acc_id,
+                "model_id": "gpt-image-1.5",
+                "session_id": sess_id,
+                "structured": {
+                    "product_image_id": prod_media_id,
+                    "product_name": "极光玻璃保温杯",
+                    "platform_id": "amazon_main",
+                    "market_id": "us_na",
+                    "visual_style": "studio_luxury",
+                },
+            },
+        )
+        assert gen.status_code == 202
+        tid = gen.get_json()["task"]["id"]
+        for _ in range(40):
+            st = client.get(f"/api/tasks/{tid}", headers=admin_hdr).get_json()["task"]
+            if st["status"] in ("succeeded", "failed"):
+                break
+            time.sleep(0.05)
+        assert st["status"] == "succeeded"
+
+    detail = client.get(f"/api/sessions/{sess_id}", headers=admin_hdr).get_json()
+    msgs = detail["messages"]
+    assert len(msgs) == 1
+    m0 = msgs[0]
+    # User display_prompt must NOT contain compiled preset/policy boilerplate
+    assert m0["display_prompt"] == ""
+    assert "[GLOBAL E-COMMERCE PRODUCT PHOTOGRAPHY]" in m0["compiled_prompt"]
+    assert len(m0["compiled_prompt"]) > 40
+    # Input media attachment returned with role label
+    assert len(m0["input_media"]) == 1
+    assert m0["input_media"][0]["id"] == prod_media_id
+    assert m0["input_media"][0]["role_label"] == "产品主图"

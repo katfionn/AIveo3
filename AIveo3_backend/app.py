@@ -63,7 +63,7 @@ def create_app() -> Flask:
     # ------------------------------------------------------------------
     @app.route("/api/health", methods=["GET"])
     def health():
-        return jsonify({"status": "ok", "version": "2.2.0", "time": db.utc_now_iso()})
+        return jsonify({"status": "ok", "version": "2.3.0", "time": db.utc_now_iso()})
 
     @app.route("/", methods=["GET"])
     def serve_index():
@@ -153,7 +153,7 @@ def create_app() -> Flask:
         with db.db_session() as conn:
             rows = conn.execute(
                 """
-                SELECT m.id AS message_id, m.session_id, m.turn_index, m.mode, m.prompt, m.created_at,
+                SELECT m.id AS message_id, m.session_id, m.turn_index, m.mode, m.prompt, m.display_prompt, m.created_at,
                        s.title AS session_title, t.model_id, t.provider, t.duration_ms,
                        ma.id AS media_id, ma.media_type, ma.filename, ma.mime_type, ma.size_bytes,
                        ma.storage_type, ma.thumb_path
@@ -188,7 +188,8 @@ def create_app() -> Flask:
                     "session_title": d["session_title"],
                     "turn_index": d["turn_index"],
                     "mode": mode,
-                    "prompt": d["prompt"],
+                    "prompt": (d.get("display_prompt") or "").strip() or d["prompt"],
+                    "compiled_prompt": d["prompt"],
                     "model_id": d["model_id"] or "",
                     "provider": d["provider"] or "",
                     "duration_ms": d["duration_ms"] or 0,
@@ -342,55 +343,76 @@ def create_app() -> Flask:
             if not sess:
                 return jsonify({"error": "指定会话不存在"}), 404
 
-        structured = body.get("structured") or {}
-        prompt = (body.get("prompt") or "").strip()
+        structured = dict(body.get("structured") or {})
+        raw_user_prompt = (body.get("prompt") or "").strip()
+        prompt = raw_user_prompt
+        display_prompt = raw_user_prompt
         negative_prompt = (body.get("negative_prompt") or "").strip()
         aspect_ratio = (body.get("aspect_ratio") or "16:9").strip()
         duration_sec = int(body.get("duration_sec") or 5)
         ref_media_ids = list(body.get("reference_media_ids") or [])
         source_media_id = body.get("source_media_id") or None
         last_frame_media_id = body.get("last_frame_media_id") or None
+        input_media_entries = []
 
         try:
             if mode == "tvc":
                 prompt, tvc_neg, tvc_meta = prompt_composer.compose_tvc_prompt(structured)
                 negative_prompt = ", ".join(p for p in [negative_prompt, tvc_neg] if p)
                 aspect_ratio = tvc_meta["aspect_ratio"]
-                ref_media_ids = [
-                    x
-                    for x in [
-                        structured.get("product_image_id"),
-                        structured.get("spokesperson_image_id"),
-                        structured.get("scene_image_id"),
-                    ]
-                    if x
-                ]
+                # Keep user-facing display clean (structured fields + uploads only, no compiled preset wall)
+                display_prompt = ""
+                for key, lbl in [
+                    ("product_image_id", "产品主图"),
+                    ("spokesperson_image_id", "代言人参考"),
+                    ("scene_image_id", "场景参考"),
+                ]:
+                    if structured.get(key):
+                        input_media_entries.append({"id": structured[key], "label": lbl})
+                ref_media_ids = [e["id"] for e in input_media_entries]
             elif mode == "ecommerce":
                 prompt, eco_neg, eco_meta = prompt_composer.compose_ecommerce_prompt(structured)
                 negative_prompt = ", ".join(p for p in [negative_prompt, eco_neg] if p)
                 aspect_ratio = eco_meta["aspect_ratio"]
-                ref_media_ids = [
-                    x
-                    for x in [
-                        structured.get("product_image_id"),
-                        structured.get("model_image_id"),
-                        structured.get("composition_ref_id"),
-                    ]
-                    if x
-                ]
+                display_prompt = ""
+                for key, lbl in [
+                    ("product_image_id", "产品主图"),
+                    ("model_image_id", "模特参考"),
+                    ("composition_ref_id", "构图参考"),
+                ]:
+                    if structured.get(key):
+                        input_media_entries.append({"id": structured[key], "label": lbl})
+                ref_media_ids = [e["id"] for e in input_media_entries]
             elif mode == "video_edit":
                 if not source_media_id:
                     return jsonify({"error": "视频编辑模式必须先选择要编辑的源视频"}), 400
                 if not prompt:
                     return jsonify({"error": "请输入视频编辑指令"}), 400
+                input_media_entries.append({"id": source_media_id, "label": "源视频"})
+                if last_frame_media_id:
+                    input_media_entries.append({"id": last_frame_media_id, "label": "目标尾帧"})
             elif mode == "image_edit":
                 if not source_media_id and not ref_media_ids:
                     return jsonify({"error": "图片编辑模式必须先选择要编辑的源图片"}), 400
                 if not prompt:
                     return jsonify({"error": "请输入图片编辑指令"}), 400
+                if source_media_id:
+                    input_media_entries.append({"id": source_media_id, "label": "待修原图"})
+                for mid in ref_media_ids:
+                    if mid:
+                        input_media_entries.append({"id": mid, "label": "融合参考图"})
             else:
                 if not prompt:
                     return jsonify({"error": "请输入创作提示词"}), 400
+                for idx, mid in enumerate(ref_media_ids):
+                    if mid:
+                        lbl = "首帧参考图" if (mode == "img2video" and idx == 0) else "参考素材"
+                        input_media_entries.append({"id": mid, "label": lbl})
+
+            # Preserve aspect_ratio & duration in structured metadata for waterfall display
+            structured.setdefault("_aspect_ratio", aspect_ratio)
+            if mode in ("text2video", "img2video", "video_edit", "tvc"):
+                structured.setdefault("_duration_sec", duration_sec)
 
             # Context memory is controlled strictly via deployment env vars
             env_ctx_cfg = session_service.get_context_summary_env_config()
@@ -402,6 +424,8 @@ def create_app() -> Flask:
                 account_id=account_id,
                 model_id=model_id,
                 prompt=prompt,
+                display_prompt=display_prompt,
+                input_media_ids=input_media_entries,
                 negative_prompt=negative_prompt,
                 aspect_ratio=aspect_ratio,
                 duration_sec=duration_sec,
@@ -516,46 +540,91 @@ def create_app() -> Flask:
             )
         return jsonify({"id": acc_id, "ok": True}), 201
 
+    @app.route("/api/admin/accounts/<account_id>", methods=["GET"])
+    @auth.admin_required
+    def admin_get_account(account_id: str):
+        acc = db.get_provider_account(account_id, include_secrets=False)
+        if not acc:
+            return jsonify({"error": "服务商账号不存在"}), 404
+        return jsonify({"account": acc})
+
     @app.route("/api/admin/accounts/<account_id>", methods=["PUT"])
     @auth.admin_required
     def admin_update_account(account_id: str):
-        existing = db.get_provider_account(account_id)
+        existing = db.get_provider_account(account_id, include_secrets=True)
         if not existing:
             return jsonify({"error": "服务商账号不存在"}), 404
         body = request.get_json(silent=True) or {}
         name = (body.get("name") or existing["name"]).strip()
+        variant_id = (body.get("variant_id") or existing["variant_id"]).strip()
+        variant = provider_registry.get_variant(variant_id)
+        if not variant:
+            return jsonify({"error": f"无效的服务商变体: {variant_id}"}), 400
+        provider_vendor = variant["vendor"]
+
         is_enabled = bool(body.get("is_enabled", existing["is_enabled"]))
         priority = int(body.get("priority", existing["priority"]))
         enabled_models = body.get("enabled_models", existing["enabled_models"])
         models_catalog = body.get("models_catalog", existing.get("models_catalog") or [])
+        extra_config = dict(existing.get("extra_config") or {})
+        if isinstance(body.get("extra_config"), dict):
+            extra_config.update(body["extra_config"])
 
         new_creds = dict(existing["credentials"])
         for k, v in (body.get("credentials") or {}).items():
-            if isinstance(v, str) and "****" in v:
+            if isinstance(v, str) and ("****" in v or (v == "" and any(s in k.lower() for s in ("key", "token", "secret", "password")))):
                 continue
             if v is not None:
                 new_creds[k] = v
+
+        # Sync custom_base_url if provided in extra_config
+        if "base_url_override" in extra_config:
+            override_url = str(extra_config.get("base_url_override") or "").strip()
+            if override_url:
+                new_creds["custom_base_url"] = override_url
+            else:
+                new_creds.pop("custom_base_url", None)
+
+        # Normalize models_catalog so every enabled model has metadata
+        normalized_catalog = []
+        seen_ids = set()
+        for item in (models_catalog or []):
+            if isinstance(item, dict) and item.get("id"):
+                mid = str(item["id"]).strip()
+                if mid and mid not in seen_ids:
+                    seen_ids.add(mid)
+                    normalized_catalog.append(item)
+        for mid in (enabled_models or []):
+            mid = str(mid).strip()
+            if mid and mid not in seen_ids:
+                seen_ids.add(mid)
+                normalized_catalog.append(provider_registry.infer_model_meta(variant, mid))
 
         now = db.utc_now_iso()
         with db.db_session() as conn:
             conn.execute(
                 """
                 UPDATE provider_accounts
-                SET name = ?, credentials_json = ?, enabled_models_json = ?, models_catalog_json = ?, is_enabled = ?, priority = ?, updated_at = ?
+                SET name = ?, provider = ?, variant_id = ?, credentials_json = ?,
+                    enabled_models_json = ?, models_catalog_json = ?, extra_config_json = ?,
+                    is_enabled = ?, priority = ?, updated_at = ?
                 WHERE id = ?
                 """,
                 (
                     name,
+                    provider_vendor,
+                    variant_id,
                     json.dumps(new_creds, ensure_ascii=False),
                     json.dumps(enabled_models, ensure_ascii=False),
-                    json.dumps(models_catalog, ensure_ascii=False),
+                    json.dumps(normalized_catalog, ensure_ascii=False),
+                    json.dumps(extra_config, ensure_ascii=False),
                     1 if is_enabled else 0,
                     priority,
                     now,
                     account_id,
                 ),
             )
-        return jsonify({"ok": True})
+        return jsonify({"ok": True, "account": db.get_provider_account(account_id, include_secrets=False)})
 
     @app.route("/api/admin/accounts/<account_id>", methods=["DELETE"])
     @auth.admin_required
@@ -569,11 +638,19 @@ def create_app() -> Flask:
     @app.route("/api/admin/accounts/<account_id>/test", methods=["POST"])
     @auth.admin_required
     def admin_test_account(account_id: str):
-        acc = db.get_provider_account(account_id)
+        acc = db.get_provider_account(account_id, include_secrets=True)
         if not acc:
             return jsonify({"error": "服务商账号不存在"}), 404
-        variant = provider_registry.get_variant(acc["variant_id"])
-        adapter = create_adapter(variant, acc["credentials"])
+        body = request.get_json(silent=True) or {}
+        variant_id = (body.get("variant_id") or acc["variant_id"]).strip()
+        variant = provider_registry.get_variant(variant_id) or provider_registry.get_variant(acc["variant_id"])
+        merged_creds = dict(acc["credentials"])
+        for k, v in (body.get("credentials") or {}).items():
+            if isinstance(v, str) and ("****" in v or (v == "" and any(s in k.lower() for s in ("key", "token", "secret", "password")))):
+                continue
+            if v is not None:
+                merged_creds[k] = v
+        adapter = create_adapter(variant, merged_creds)
         try:
             res = adapter.test_connection()
             return jsonify(res)
