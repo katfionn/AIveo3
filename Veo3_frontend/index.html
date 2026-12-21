@@ -16,16 +16,14 @@
   <link rel="icon" type="image/png" href="/assets/logo.png" />
   <link rel="shortcut icon" type="image/png" href="/assets/logo.png" />
   <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png" />
-  <link rel="preload" href="/styles/glass-theme.css?v=2.2.0" as="style" />
-  <link rel="stylesheet" href="/styles/glass-theme.css?v=2.2.0" />
+  <link rel="preload" href="/styles/glass-theme.css?v=2.3.0" as="style" />
+  <link rel="stylesheet" href="/styles/glass-theme.css?v=2.3.0" />
 </head>
 <body>
   <!-- GPU-Composited Volumetric Ray-Traced Ambient Backdrop -->
   <div id="raytrace-backdrop" aria-hidden="true">
     <div class="rt-mesh"></div>
-    <div class="rt-beam rt-beam-top-right"></div>
-    <div class="rt-beam rt-beam-left-sapphire"></div>
-    <div class="rt-beam rt-beam-bottom-amber"></div>
+    <div class="rt-light-field" id="rtLightField"></div>
     <div class="rt-cursor-glow" id="rtCursorGlow"></div>
     <div class="rt-noise"></div>
   </div>
@@ -153,34 +151,59 @@
       <!-- Borderless Conversational Waterfall Feed (Oldest -> Newest at Bottom) -->
       <section id="timeline-feed" class="waterfall-feed" aria-label="创作对话流"></section>
 
-      <!-- Fixed Bottom Morphing Studio Composer -->
-      <div id="morph-composer" class="composer-dock">
-        <div class="glass-card composer-sheet">
-          <!-- Top Row: Categorized Capability Groups + Submodes + Model Pill -->
-          <div class="composer-toolbar">
-            <div class="cap-groups" id="cap-group-tabs" role="tablist">
-              <button type="button" class="group-pill active" data-group="video">视频创作</button>
-              <button type="button" class="group-pill" data-group="image">图像创作</button>
-              <button type="button" class="group-pill" data-group="commercial">商业工作流</button>
-            </div>
-            <div class="submode-pills" id="submode-pills"></div>
-            <div class="model-select-pill">
-              <select id="model-select" class="glass-select compact-select" aria-label="选择模型"></select>
-            </div>
+      <!-- Floating Scroll-to-Latest Pill -->
+      <button id="scroll-latest-btn" class="scroll-latest-btn hidden" type="button" aria-label="回到底部最新消息">
+        <span>↓</span>
+        <span>回到最新消息</span>
+      </button>
+
+      <!-- Fixed Bottom Stitch Morphing Pill-to-Expanded Studio Composer -->
+      <div id="morph-composer" class="composer-dock" data-expanded="false">
+        <div id="composer-shell" class="glass-card composer-sheet composer-collapsed">
+          <!-- Resting Pill Row (Desktop collapsed state, matches Stitch) -->
+          <div id="composer-pill-row" class="composer-pill-row">
+            <button id="pill-mode-badge" type="button" class="pill-mode-badge" title="展开切换模式与参数">
+              <span id="pill-mode-icon" aria-hidden="true">🎬</span>
+              <span id="pill-mode-label">文生视频</span>
+              <span class="pill-tune-icon" aria-hidden="true">⚙</span>
+            </button>
+            <input id="composer-quick-input" type="text" class="composer-quick-input"
+                   placeholder="描述你想创作的视频或图像，点击展开切换工作流、参数与模型..." autocomplete="off" />
+            <button id="pill-expand-attach-btn" type="button" class="pill-icon-btn" title="展开并上传参考素材" aria-label="上传参考素材">📎</button>
+            <button id="pill-quick-submit-btn" type="button" class="btn-primary btn-sm pill-send-btn">↑ 生成</button>
           </div>
 
-          <div id="no-model-warning" class="alert-banner hidden">
-            当前功能模式暂无可用模型。请联系管理员前往「管理后台 → 服务商与模型配置」添加支持该能力的服务商账号。
-          </div>
-
-          <!-- Dynamic Form Fields (Structured TVC / Global E-Commerce / Video Edit / Image Edit / Prompt) -->
-          <form id="studio-form" class="composer-form">
-            <div id="mode-form-fields" class="mode-fields-area"></div>
-            <div class="composer-submit-row">
-              <span id="composer-mode-hint" class="muted-text composer-hint desktop-only"></span>
-              <button type="submit" id="studio-submit-btn" class="btn-primary touch-target">↑ 开始生成</button>
+          <!-- Expanded Studio Composer Panel -->
+          <div id="composer-expanded-panel" class="composer-expanded-panel hidden">
+            <!-- Top Row: Categorized Capability Groups + Submodes + Model Pill -->
+            <div class="composer-toolbar">
+              <div class="cap-groups" id="cap-group-tabs" role="tablist">
+                <button type="button" class="group-pill active" data-group="video">视频创作</button>
+                <button type="button" class="group-pill" data-group="image">图像创作</button>
+                <button type="button" class="group-pill" data-group="commercial">商业工作流</button>
+              </div>
+              <div class="submode-pills" id="submode-pills"></div>
+              <div class="model-select-pill">
+                <select id="model-select" class="glass-select compact-select" data-drop="up" aria-label="选择模型"></select>
+              </div>
             </div>
-          </form>
+
+            <div id="no-model-warning" class="alert-banner hidden">
+              当前功能模式暂无可用模型。请联系管理员前往「管理后台 → 服务商与模型配置」添加支持该能力的服务商账号。
+            </div>
+
+            <!-- Dynamic Form Fields (Structured TVC / Global E-Commerce / Video Edit / Image Edit / Prompt) -->
+            <form id="studio-form" class="composer-form">
+              <div id="mode-form-fields" class="mode-fields-area"></div>
+              <div class="composer-submit-row">
+                <span id="composer-mode-hint" class="muted-text composer-hint desktop-only"></span>
+                <div style="display:flex;align-items:center;gap:8px;margin-left:auto;">
+                  <button type="button" id="composer-collapse-btn" class="btn-ghost btn-sm desktop-only" title="收起为紧凑胶囊">收起</button>
+                  <button type="submit" id="studio-submit-btn" class="btn-primary touch-target">✦ 开始生成</button>
+                </div>
+              </div>
+            </form>
+          </div>
         </div>
       </div>
     </main>
@@ -403,10 +426,36 @@
     </div>
   </div>
 
-  <script defer src="/js/raytrace.js?v=2.2.0"></script>
-  <script defer src="/js/api.js?v=2.2.0"></script>
-  <script defer src="/js/studio.js?v=2.2.0"></script>
-  <script defer src="/js/admin.js?v=2.2.0"></script>
-  <script defer src="/js/main.js?v=2.2.0"></script>
+  <!-- Admin Edit Provider Account Modal (FastGPT-inspired feature depth in Obsidian-Sapphire Glass UI) -->
+  <div id="provider-edit-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="编辑服务商与模型配置">
+    <div class="glass-card modal-dialog modal-xl provider-edit-dialog">
+      <div class="modal-header">
+        <div>
+          <h3 id="pe-modal-title">编辑服务商配置</h3>
+          <span id="pe-modal-sub" class="muted-text">修改接口凭证、高级连接参数及单模型能力与费用映射</span>
+        </div>
+        <button id="pe-close-btn" class="btn-ghost btn-sm" type="button">关闭 ✕</button>
+      </div>
+      <div class="pe-tabs" id="pe-tabs" role="tablist">
+        <button type="button" class="pe-tab-btn active" data-pe-tab="basic">基础与凭证</button>
+        <button type="button" class="pe-tab-btn" data-pe-tab="advanced">高级连接参数</button>
+        <button type="button" class="pe-tab-btn" data-pe-tab="models">模型列表与能力配置</button>
+      </div>
+      <div id="pe-modal-body" class="pe-modal-body"></div>
+      <div class="modal-footer pe-modal-footer">
+        <div id="pe-test-status" class="muted-text" style="font-size:12px;margin-right:auto;"></div>
+        <button id="pe-test-btn" class="btn-ghost btn-sm" type="button">⚡ 测试连通性</button>
+        <button id="pe-cancel-btn" class="btn-ghost btn-sm" type="button">取消</button>
+        <button id="pe-save-btn" class="btn-primary btn-sm" type="button">保存修改</button>
+      </div>
+    </div>
+  </div>
+
+  <script defer src="/js/glass-ui.js?v=2.3.0"></script>
+  <script defer src="/js/raytrace.js?v=2.3.0"></script>
+  <script defer src="/js/api.js?v=2.3.0"></script>
+  <script defer src="/js/studio.js?v=2.3.0"></script>
+  <script defer src="/js/admin.js?v=2.3.0"></script>
+  <script defer src="/js/main.js?v=2.3.0"></script>
 </body>
 </html>
