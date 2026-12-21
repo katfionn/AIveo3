@@ -77,6 +77,29 @@ def record_api_log(
     return log_id
 
 
+
+def _normalize_log_row(row: Any) -> Dict[str, Any]:
+    """Normalize legacy or v2.x log rows into a unified v2.2 read structure."""
+    d = dict(row)
+    raw_st = str(d.get("status") or "success").strip().lower()
+    if raw_st in ("error", "failed", "fail", "失败", "异常"):
+        d["status"] = "error"
+    else:
+        d["status"] = "success"
+    d["client_ip"] = d.get("client_ip") or "127.0.0.1"
+    d["provider"] = d.get("provider") or "unknown"
+    d["model_id"] = d.get("model_id") or "unknown"
+    d["latency_ms"] = int(d.get("latency_ms") or 0)
+    d["ttft_ms"] = int(d.get("ttft_ms") or 0)
+    d["prompt_tokens"] = int(d.get("prompt_tokens") or 0)
+    d["completion_tokens"] = int(d.get("completion_tokens") or 0)
+    d["total_tokens"] = int(d.get("total_tokens") or (d["prompt_tokens"] + d["completion_tokens"]))
+    d["estimated_cost_usd"] = float(d.get("estimated_cost_usd") or 0.0)
+    d["http_status"] = int(d.get("http_status") or (200 if d["status"] == "success" else 500))
+    d["is_legacy"] = str(d.get("variant_id") or "") == "legacy_v1" or str(d.get("trace_id") or "").startswith("legacy")
+    return d
+
+
 def query_logs(
     *,
     limit: int = 50,
@@ -113,7 +136,34 @@ def query_logs(
             f"SELECT * FROM api_logs {where_sql} ORDER BY created_at DESC LIMIT ? OFFSET ?",
             params + [int(limit), int(offset)],
         ).fetchall()
-    return {"total": total, "items": [dict(r) for r in rows]}
+    return {"total": total, "items": [_normalize_log_row(r) for r in rows]}
+
+
+def query_api_logs(
+    *,
+    page: int = 1,
+    limit: int = 50,
+    provider: Optional[str] = None,
+    model_id: Optional[str] = None,
+    status: Optional[str] = None,
+    client_ip: Optional[str] = None,
+    search: Optional[str] = None,
+) -> Dict[str, Any]:
+    page = max(1, int(page or 1))
+    limit = max(1, min(200, int(limit or 50)))
+    offset = (page - 1) * limit
+    res = query_logs(
+        limit=limit,
+        offset=offset,
+        provider=provider,
+        model_id=model_id,
+        status=status,
+        client_ip=client_ip,
+        search=search,
+    )
+    res["page"] = page
+    res["limit"] = limit
+    return res
 
 
 def _percentile(sorted_vals: List[int], p: float) -> int:
@@ -148,6 +198,8 @@ def get_metrics_summary() -> Dict[str, Any]:
             "top_ips": [],
         }
 
+    norm_rows = [_normalize_log_row(r) for r in rows]
+    rows = norm_rows
     success_count = sum(1 for r in rows if r["status"] == "success")
     error_count = total - success_count
     latencies = sorted(int(r["latency_ms"] or 0) for r in rows)

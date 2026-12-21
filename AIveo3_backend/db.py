@@ -47,6 +47,35 @@ def db_session():
             conn.close()
 
 
+
+def _ensure_column(conn: sqlite3.Connection, table: str, column: str, ddl: str) -> None:
+    cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+
+
+def _run_schema_migrations(conn: sqlite3.Connection) -> None:
+    """Upgrade older SQLite databases in-place without dropping legacy rows."""
+    _ensure_column(conn, "provider_accounts", "models_catalog_json", "TEXT NOT NULL DEFAULT '[]'")
+    _ensure_column(conn, "api_logs", "trace_id", "TEXT NOT NULL DEFAULT 'legacy'")
+    _ensure_column(conn, "api_logs", "client_ip", "TEXT NOT NULL DEFAULT '127.0.0.1'")
+    _ensure_column(conn, "api_logs", "variant_id", "TEXT DEFAULT ''")
+    _ensure_column(conn, "api_logs", "account_name", "TEXT DEFAULT ''")
+    _ensure_column(conn, "api_logs", "endpoint_url", "TEXT DEFAULT ''")
+    _ensure_column(conn, "api_logs", "ttft_ms", "INTEGER DEFAULT 0")
+    _ensure_column(conn, "api_logs", "prompt_tokens", "INTEGER DEFAULT 0")
+    _ensure_column(conn, "api_logs", "completion_tokens", "INTEGER DEFAULT 0")
+    _ensure_column(conn, "api_logs", "total_tokens", "INTEGER DEFAULT 0")
+    _ensure_column(conn, "api_logs", "estimated_cost_usd", "REAL DEFAULT 0.0")
+    _ensure_column(conn, "api_logs", "error_detail", "TEXT")
+    _ensure_column(conn, "sessions", "context_summary", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "sessions", "summarized_turn_count", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "sessions", "total_turn_count", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "session_messages", "summary_included", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "media_assets", "storage_type", "TEXT NOT NULL DEFAULT 'local'")
+    _ensure_column(conn, "media_assets", "webdav_path", "TEXT")
+
+
 def init_db() -> None:
     with db_session() as conn:
         conn.executescript(
@@ -70,6 +99,7 @@ def init_db() -> None:
                 variant_id TEXT NOT NULL,
                 credentials_json TEXT NOT NULL DEFAULT '{}',
                 enabled_models_json TEXT NOT NULL DEFAULT '[]',
+                models_catalog_json TEXT NOT NULL DEFAULT '[]',
                 is_enabled INTEGER NOT NULL DEFAULT 1,
                 priority INTEGER NOT NULL DEFAULT 100,
                 created_at TEXT NOT NULL,
@@ -186,6 +216,8 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_logs_ip ON api_logs(client_ip);
             """
         )
+        _run_schema_migrations(conn)
+        # Seed default system settings if absent
         defaults = {
             "summarizer": {
                 "enabled": False,
@@ -274,6 +306,7 @@ def list_provider_accounts(include_secrets: bool = False) -> List[Dict[str, Any]
                 "variant_id": r["variant_id"],
                 "credentials": creds_out,
                 "enabled_models": json.loads(r["enabled_models_json"] or "[]"),
+                "models_catalog": json.loads(r["models_catalog_json"] or "[]") if "models_catalog_json" in r.keys() else [],
                 "is_enabled": bool(r["is_enabled"]),
                 "priority": r["priority"],
                 "created_at": r["created_at"],
@@ -295,6 +328,7 @@ def get_provider_account(account_id: str) -> Optional[Dict[str, Any]]:
         "variant_id": r["variant_id"],
         "credentials": json.loads(r["credentials_json"] or "{}"),
         "enabled_models": json.loads(r["enabled_models_json"] or "[]"),
+        "models_catalog": json.loads(r["models_catalog_json"] or "[]") if "models_catalog_json" in r.keys() else [],
         "is_enabled": bool(r["is_enabled"]),
         "priority": r["priority"],
         "created_at": r["created_at"],

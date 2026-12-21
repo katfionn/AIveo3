@@ -41,9 +41,13 @@ def submit_task(
     if not variant:
         raise ValueError(f"未知的服务商变体: {account['variant_id']}")
 
-    model_meta = provider_registry.get_model_meta(account["variant_id"], model_id)
+    enabled_models = account.get("enabled_models") or []
+    if enabled_models and model_id not in enabled_models:
+        raise ValueError(f"模型「{model_id}」当前不可用或已被管理员停用，请切换其他模型或联系管理员重新同步模型列表")
+
+    model_meta = provider_registry.get_model_meta_for_account(account, model_id)
     if not model_meta:
-        raise ValueError(f"模型 {model_id} 不属于当前服务商变体 {variant['name']}")
+        raise ValueError(f"模型「{model_id}」当前不可用，请联系管理员在后台重新拉取模型列表")
 
     if mode not in model_meta.get("capabilities", []):
         raise ValueError(f"模型 {model_id} 不支持当前功能模式 ({mode})")
@@ -75,6 +79,7 @@ def submit_task(
             ),
         )
 
+    # Record user turn immediately in the session
     session_service.append_session_turn(
         session_id=session_id,
         role="user",
@@ -84,6 +89,7 @@ def submit_task(
         task_id=task_id,
     )
 
+    # Build context-aware prompt (if enabled and not purely strict white-bg override)
     effective_prompt = (
         session_service.build_context_prompt(session_id, prompt) if use_session_context else prompt
     )
@@ -144,6 +150,7 @@ def _execute_task_worker(
 
     endpoint_url = ""
     try:
+        # Resolve any referenced local or WebDAV-offloaded media files
         ref_paths: List[str] = []
         for mid in reference_media_ids:
             if mid:
@@ -235,6 +242,7 @@ def _execute_task_worker(
             estimated_cost_usd=float(model_meta.get("estimated_cost_usd", 0.0)),
         )
 
+        # Trigger automatic <=10-turn summarization asynchronously if threshold reached
         session_service.maybe_summarize_session(
             session_id,
             force=False,
@@ -245,7 +253,17 @@ def _execute_task_worker(
 
     except Exception as exc:
         duration_ms = int((time.time() - t0) * 1000)
-        err_msg = str(exc)
+        raw_err = str(exc)
+        low_err = raw_err.lower()
+        unavailable_markers = (
+            "404", "model_not_found", "model not found", "does not exist",
+            "not available", "not supported", "unsupported model", "deprecated",
+            "invalid model", "invalid_model", "no access to model", "model is disabled",
+        )
+        if any(k in low_err for k in unavailable_markers):
+            err_msg = f"模型「{model_meta['id']}」当前不可用（{raw_err}），请联系管理员在后台重新拉取可用模型列表。"
+        else:
+            err_msg = raw_err
         _update_task(
             task_id,
             status="failed",

@@ -54,6 +54,7 @@ def sanitize_session_for_ui(sess: Optional[Dict[str, Any]]) -> Optional[Dict[str
         "title": sess["title"],
         "mode": sess["mode"],
         "total_turn_count": sess.get("total_turn_count", 0),
+        "first_prompt": sess.get("first_prompt") or "",
         "created_at": sess["created_at"],
         "updated_at": sess["updated_at"],
     }
@@ -76,7 +77,16 @@ def create_session(user_id: str, title: str = "新创作会话", mode: str = "te
 def list_sessions(user_id: str) -> List[Dict[str, Any]]:
     with db.db_session() as conn:
         rows = conn.execute(
-            "SELECT * FROM sessions WHERE user_id = ? ORDER BY updated_at DESC",
+            """
+            SELECT s.*,
+                   COALESCE(
+                       (SELECT m.prompt FROM session_messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.turn_index ASC, m.created_at ASC LIMIT 1),
+                       ''
+                   ) AS first_prompt
+            FROM sessions s
+            WHERE s.user_id = ?
+            ORDER BY s.updated_at DESC
+            """,
             (user_id,),
         ).fetchall()
     return [dict(r) for r in rows]

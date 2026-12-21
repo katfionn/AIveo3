@@ -1,7 +1,8 @@
-"""Comprehensive automated test suite for AIVeo3 Studio v2.1."""
+"""Comprehensive automated test suite for AIVeo3 Studio v2.2."""
 
 import base64
 import io
+import json
 import os
 import sys
 import time
@@ -32,6 +33,7 @@ def client(tmp_path, monkeypatch):
     data_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("AIVEO3_DATA_DIR", str(data_dir))
     monkeypatch.setenv("AIVEO3_DB_PATH", str(data_dir / "test.db"))
+    monkeypatch.setenv("AIVEO3_DISABLE_LEGACY_IMPORT", "1")
     monkeypatch.setenv("ADMIN_USERNAME", "testadmin")
     monkeypatch.setenv("ADMIN_PASSWORD", "SecretPass123!")
     monkeypatch.setenv("JWT_SECRET", "unit-test-jwt-secret-key-2026-super-long-32bytes")
@@ -52,7 +54,9 @@ def _login(client, username="testadmin", password="SecretPass123!"):
 
 
 def test_health_pwa_and_auth_rbac(client):
-    assert client.get("/api/health").status_code == 200
+    health = client.get("/api/health")
+    assert health.status_code == 200
+    assert health.get_json()["version"] == "2.2.0"
     assert client.get("/api/auth/me").status_code == 401
 
     # Verify PWA endpoints
@@ -128,14 +132,24 @@ def test_dynamic_provider_catalog_variants_and_capability_filtering(client):
     r1 = client.post(
         "/api/admin/accounts",
         headers=admin_hdr,
-        json={"name": "Google Main", "variant_id": "google_gemini_api", "credentials": {"api_key": "AIzaSy-test-key"}},
+        json={
+            "name": "Google Main",
+            "variant_id": "google_gemini_api",
+            "credentials": {"api_key": "AIzaSy-test-key"},
+            "enabled_models": ["veo-3.1-generate-001", "gemini-2.5-flash-image"],
+        },
     )
     assert r1.status_code == 201
 
     r2 = client.post(
         "/api/admin/accounts",
         headers=admin_hdr,
-        json={"name": "OpenAI Main", "variant_id": "openai_official", "credentials": {"api_key": "sk-proj-test-key"}},
+        json={
+            "name": "OpenAI Main",
+            "variant_id": "openai_official",
+            "credentials": {"api_key": "sk-proj-test-key"},
+            "enabled_models": ["gpt-image-1.5"],
+        },
     )
     assert r2.status_code == 201
 
@@ -159,7 +173,12 @@ def test_tvc_and_ecommerce_structured_validation_and_policies(client):
     acc_id = client.post(
         "/api/admin/accounts",
         headers=admin_hdr,
-        json={"name": "Google", "variant_id": "google_gemini_api", "credentials": {"api_key": "k"}},
+        json={
+            "name": "Google",
+            "variant_id": "google_gemini_api",
+            "credentials": {"api_key": "k"},
+            "enabled_models": ["veo-3.1-generate-001", "gemini-2.5-flash-image"],
+        },
     ).get_json()["id"]
 
     bad_tvc = client.post(
@@ -253,7 +272,12 @@ def test_end_to_end_generation_portfolio_and_env_context_summarization(client, m
     acc_id = client.post(
         "/api/admin/accounts",
         headers=admin_hdr,
-        json={"name": "OpenAI", "variant_id": "openai_official", "credentials": {"api_key": "sk-test"}},
+        json={
+            "name": "OpenAI",
+            "variant_id": "openai_official",
+            "credentials": {"api_key": "sk-test"},
+            "enabled_models": ["gpt-image-1.5"],
+        },
     ).get_json()["id"]
 
     sess_id = client.post("/api/sessions", headers=admin_hdr, json={"title": "测试会话"}).get_json()["session"]["id"]
@@ -299,9 +323,11 @@ def test_end_to_end_generation_portfolio_and_env_context_summarization(client, m
             assert st["status"] == "succeeded"
             assert st["media"]["thumb_url"] is not None
 
-    # UI session response must NOT expose context_summary fields
+    # UI session response must NOT expose context_summary fields, and list includes first_prompt
     sess_ui = client.get(f"/api/sessions/{sess_id}", headers=admin_hdr).get_json()["session"]
     assert "context_summary" not in sess_ui
+    sess_list = client.get("/api/sessions", headers=admin_hdr).get_json()["sessions"]
+    assert any(s["id"] == sess_id and "赛博朋克" in (s.get("first_prompt") or "") for s in sess_list)
 
     # Backend DB silently summarized after 2 turns via env config
     raw_sess = session_service.get_session(sess_id)
@@ -317,3 +343,102 @@ def test_end_to_end_generation_portfolio_and_env_context_summarization(client, m
     assert metrics["total_calls"] >= 3
     assert metrics["total_tokens"] == 370 * 2 + 110
     assert any(ip["ip"] == "203.0.113.42" for ip in metrics["top_ips"])
+
+
+def test_live_model_fetch_unavailable_error_and_legacy_v1_compat(client, tmp_path):
+    from services import legacy_compat
+
+    admin_hdr = _login(client)
+
+    # 1. Admin live API model fetching (mocking OpenAI /models)
+    mock_models_resp = MagicMock()
+    mock_models_resp.status_code = 200
+    mock_models_resp.json.return_value = {
+        "data": [
+            {"id": "gpt-image-1.5", "object": "model"},
+            {"id": "sora-2", "object": "model"},
+        ]
+    }
+    with patch("requests.get", return_value=mock_models_resp):
+        fetch_res = client.post(
+            "/api/admin/providers/fetch-models",
+            headers=admin_hdr,
+            json={"variant_id": "openai_official", "credentials": {"api_key": "sk-live-test"}},
+        )
+        assert fetch_res.status_code == 200
+        body = fetch_res.get_json()
+        assert body["ok"] is True
+        fetched_ids = {m["id"] for m in body["models"]}
+        assert {"gpt-image-1.5", "sora-2"}.issubset(fetched_ids)
+
+    # Save account with live-fetched models
+    acc_id = client.post(
+        "/api/admin/accounts",
+        headers=admin_hdr,
+        json={
+            "name": "OpenAI Live",
+            "variant_id": "openai_official",
+            "credentials": {"api_key": "sk-live-test"},
+            "enabled_models": ["gpt-image-1.5"],
+            "models_catalog": body["models"],
+        },
+    ).get_json()["id"]
+
+    # 2. Requesting a model that is unavailable/disabled returns explicit Chinese error
+    gen_bad = client.post(
+        "/api/generate",
+        headers=admin_hdr,
+        json={
+            "mode": "text2image",
+            "account_id": acc_id,
+            "model_id": "non-existent-model-xyz",
+            "prompt": "test unavailable model",
+        },
+    )
+    assert gen_bad.status_code == 400
+    assert "当前不可用" in (gen_bad.get_json().get("error") or "")
+
+    # 3. Legacy v1 history.json + logs/<task_id>/log.md idempotent import
+    legacy_root = tmp_path / "legacy_v1"
+    (legacy_root / "histories").mkdir(parents=True)
+    (legacy_root / "logs" / "task-old-1").mkdir(parents=True)
+    (legacy_root / "images").mkdir(parents=True)
+
+    img_path = legacy_root / "images" / "old_demo.png"
+    img_path.write_bytes(_make_png_bytes(160, 120))
+
+    (legacy_root / "histories" / "history.json").write_text(
+        json.dumps(
+            [
+                {
+                    "task_id": "task-old-1",
+                    "prompt": "旧版 v1 历史生图测试",
+                    "model": "veo-3.0-generate-preview",
+                    "status": "completed",
+                    "timestamp": "2025-11-01T10:00:00Z",
+                    "image_url": "/images/old_demo.png",
+                }
+            ],
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (legacy_root / "logs" / "task-old-1" / "log.md").write_text(
+        "# Task task-old-1\n- model: veo-3.0-generate-preview\n- prompt: 旧版 v1 历史生图测试\n- status: succeeded\n",
+        encoding="utf-8",
+    )
+
+    stats1 = legacy_compat.import_legacy_v1_data(base_dir=str(legacy_root))
+    assert stats1["imported_logs"] >= 1
+    assert stats1["imported_history"] >= 1
+
+    # Running again must be idempotent (zero duplicate imports)
+    stats2 = legacy_compat.import_legacy_v1_data(base_dir=str(legacy_root))
+    assert stats2["imported_logs"] == 0
+    assert stats2["imported_history"] == 0
+
+    # Verify /api/admin/logs returns normalized legacy row with is_legacy=True
+    logs_res = client.get("/api/admin/logs?limit=20", headers=admin_hdr)
+    assert logs_res.status_code == 200
+    items = logs_res.get_json()["items"]
+    assert any(lg.get("is_legacy") is True for lg in items)

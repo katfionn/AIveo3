@@ -13,7 +13,7 @@ import auth
 import db
 import provider_registry
 from adapters import create_adapter
-from services import media_service, prompt_composer, session_service, task_runner, telemetry
+from services import legacy_compat, media_service, prompt_composer, session_service, task_runner, telemetry
 from services.webdav_client import WebDAVClient
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -29,7 +29,15 @@ def create_app() -> Flask:
     app.config["MAX_CONTENT_LENGTH"] = int(os.getenv("MAX_UPLOAD_MB", "256")) * 1024 * 1024
 
     db.init_db()
-    auth.ensure_admin_account()
+    admin_user = auth.ensure_admin_account()
+    if os.getenv("AIVEO3_DISABLE_LEGACY_IMPORT", "0") != "1":
+        try:
+            legacy_compat.import_legacy_v1_data(
+                admin_user_id=admin_user["id"] if isinstance(admin_user, dict) else None,
+                base_dir=os.getenv("AIVEO3_LEGACY_BASE_DIR", BASE_DIR),
+            )
+        except Exception:
+            pass
 
     @app.after_request
     def _cors_and_cache_headers(resp):
@@ -55,7 +63,7 @@ def create_app() -> Flask:
     # ------------------------------------------------------------------
     @app.route("/api/health", methods=["GET"])
     def health():
-        return jsonify({"status": "ok", "version": "2.1.0", "time": db.utc_now_iso()})
+        return jsonify({"status": "ok", "version": "2.2.0", "time": db.utc_now_iso()})
 
     @app.route("/", methods=["GET"])
     def serve_index():
@@ -424,6 +432,19 @@ def create_app() -> Flask:
     def admin_providers_catalog():
         return jsonify(provider_registry.load_providers_config())
 
+    @app.route("/api/admin/providers/fetch-models", methods=["POST"])
+    @auth.admin_required
+    def admin_fetch_live_models():
+        body = request.get_json(silent=True) or {}
+        variant_id = (body.get("variant_id") or "").strip()
+        credentials = body.get("credentials") or {}
+        variant = provider_registry.get_variant(variant_id)
+        if not variant:
+            return jsonify({"ok": False, "error": f"无效的服务商变体: {variant_id}"}), 400
+        res = provider_registry.fetch_live_models_from_api(variant, credentials)
+        return jsonify(res), 200
+
+
     @app.route("/api/admin/accounts", methods=["GET"])
     @auth.admin_required
     def admin_list_accounts():
@@ -437,6 +458,7 @@ def create_app() -> Flask:
         variant_id = (body.get("variant_id") or "").strip()
         credentials = body.get("credentials") or {}
         enabled_models = body.get("enabled_models") or []
+        models_catalog = body.get("models_catalog") or []
         is_enabled = bool(body.get("is_enabled", True))
         priority = int(body.get("priority", 100))
 
@@ -450,8 +472,23 @@ def create_app() -> Flask:
             if field.get("required") and not str(credentials.get(field["key"], "")).strip():
                 return jsonify({"error": f"缺少必填配置字段: {field['label']}"}), 400
 
-        if not enabled_models:
-            enabled_models = [m["id"] for m in variant.get("models", [])]
+        # Build models_catalog from live-fetched metadata or infer from enabled_models
+        normalized_catalog = []
+        seen_ids = set()
+        for item in models_catalog:
+            if isinstance(item, dict) and item.get("id"):
+                mid = str(item["id"]).strip()
+                if mid and mid not in seen_ids:
+                    seen_ids.add(mid)
+                    normalized_catalog.append(item)
+        for mid in enabled_models:
+            mid = str(mid).strip()
+            if mid and mid not in seen_ids:
+                seen_ids.add(mid)
+                normalized_catalog.append(provider_registry.infer_model_meta(variant, mid))
+
+        if not enabled_models and normalized_catalog:
+            enabled_models = [m["id"] for m in normalized_catalog]
 
         acc_id = str(uuid.uuid4())
         now = db.utc_now_iso()
@@ -460,8 +497,8 @@ def create_app() -> Flask:
                 """
                 INSERT INTO provider_accounts (
                     id, name, provider, variant_id, credentials_json, enabled_models_json,
-                    is_enabled, priority, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    models_catalog_json, is_enabled, priority, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     acc_id,
@@ -470,6 +507,7 @@ def create_app() -> Flask:
                     variant_id,
                     json.dumps(credentials, ensure_ascii=False),
                     json.dumps(enabled_models, ensure_ascii=False),
+                    json.dumps(normalized_catalog, ensure_ascii=False),
                     1 if is_enabled else 0,
                     priority,
                     now,
@@ -489,6 +527,7 @@ def create_app() -> Flask:
         is_enabled = bool(body.get("is_enabled", existing["is_enabled"]))
         priority = int(body.get("priority", existing["priority"]))
         enabled_models = body.get("enabled_models", existing["enabled_models"])
+        models_catalog = body.get("models_catalog", existing.get("models_catalog") or [])
 
         new_creds = dict(existing["credentials"])
         for k, v in (body.get("credentials") or {}).items():
@@ -502,13 +541,14 @@ def create_app() -> Flask:
             conn.execute(
                 """
                 UPDATE provider_accounts
-                SET name = ?, credentials_json = ?, enabled_models_json = ?, is_enabled = ?, priority = ?, updated_at = ?
+                SET name = ?, credentials_json = ?, enabled_models_json = ?, models_catalog_json = ?, is_enabled = ?, priority = ?, updated_at = ?
                 WHERE id = ?
                 """,
                 (
                     name,
                     json.dumps(new_creds, ensure_ascii=False),
                     json.dumps(enabled_models, ensure_ascii=False),
+                    json.dumps(models_catalog, ensure_ascii=False),
                     1 if is_enabled else 0,
                     priority,
                     now,
@@ -539,6 +579,39 @@ def create_app() -> Flask:
             return jsonify(res)
         except Exception as exc:
             return jsonify({"ok": False, "message": str(exc)}), 200
+
+    @app.route("/api/admin/accounts/<account_id>/sync-models", methods=["POST"])
+    @auth.admin_required
+    def admin_sync_account_models(account_id: str):
+        acc = db.get_provider_account(account_id)
+        if not acc:
+            return jsonify({"ok": False, "error": "服务商账号不存在"}), 404
+        variant = provider_registry.get_variant(acc["variant_id"])
+        if not variant:
+            return jsonify({"ok": False, "error": "服务商变体配置不存在"}), 400
+        res = provider_registry.fetch_live_models_from_api(variant, acc["credentials"])
+        if not res.get("ok"):
+            return jsonify(res), 200
+        fetched_models = res.get("models") or []
+        fetched_ids = [m["id"] for m in fetched_models]
+        # Keep intersection of previously enabled models if non-empty, else enable recommended media models
+        prev_enabled = set(acc.get("enabled_models") or [])
+        new_enabled = [mid for mid in fetched_ids if mid in prev_enabled]
+        if not new_enabled:
+            new_enabled = [m["id"] for m in fetched_models if m.get("recommended_media")] or fetched_ids
+        with db.db_session() as conn:
+            conn.execute(
+                "UPDATE provider_accounts SET models_catalog_json = ?, enabled_models_json = ?, updated_at = ? WHERE id = ?",
+                (
+                    json.dumps(fetched_models, ensure_ascii=False),
+                    json.dumps(new_enabled, ensure_ascii=False),
+                    db.utc_now_iso(),
+                    account_id,
+                ),
+            )
+        res["enabled_models"] = new_enabled
+        return jsonify(res), 200
+
 
     # ------------------------------------------------------------------
     # Admin Console — Global Media Library
