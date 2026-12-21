@@ -16,8 +16,8 @@
   <link rel="icon" type="image/png" href="/assets/logo.png" />
   <link rel="shortcut icon" type="image/png" href="/assets/logo.png" />
   <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png" />
-  <link rel="preload" href="/styles/glass-theme.css?v=2.3.0" as="style" />
-  <link rel="stylesheet" href="/styles/glass-theme.css?v=2.3.0" />
+  <link rel="preload" href="/styles/glass-theme.css?v=2.3.1" as="style" />
+  <link rel="stylesheet" href="/styles/glass-theme.css?v=2.3.1" />
 </head>
 <body>
   <!-- GPU-Composited Volumetric Ray-Traced Ambient Backdrop -->
@@ -35,24 +35,25 @@
   <section id="login-view" class="login-shell hidden">
     <div class="glass-card login-card">
       <div class="login-brand">
-        <img src="/assets/logo.png" alt="AIVeo3" class="brand-logo-lg" width="48" height="48" onerror="this.style.display='none'" />
-        <div>
+        <div class="login-logo-ring">
+          <img src="/assets/logo.png" alt="AIVeo3" class="brand-logo-lg" width="68" height="68" onerror="this.style.display='none'" />
+        </div>
+        <div class="login-brand-copy">
           <h1 class="brand-title">AIVeo3 Studio</h1>
           <p class="brand-sub">多服务商视频与电商视觉创作工作台</p>
         </div>
       </div>
-      <form id="login-form" class="form-stack">
+      <form id="login-form" class="form-stack login-form-stack">
         <div class="field-group">
           <label for="login-username">账号</label>
-          <input id="login-username" type="text" class="glass-input" placeholder="输入用户名（管理员由环境变量配置）" autocomplete="username" required />
+          <input id="login-username" type="text" class="glass-input login-input" placeholder="请输入账号" autocomplete="username" required />
         </div>
         <div class="field-group">
           <label for="login-password">密码</label>
-          <input id="login-password" type="password" class="glass-input" placeholder="输入登录密码" autocomplete="current-password" required />
+          <input id="login-password" type="password" class="glass-input login-input" placeholder="请输入登录密码" autocomplete="current-password" required />
         </div>
-        <button type="submit" id="login-submit-btn" class="btn-primary btn-block">登录工作台</button>
+        <button type="submit" id="login-submit-btn" class="btn-primary btn-block login-submit-btn">登录工作台</button>
       </form>
-      <p class="login-hint">普通用户账号由管理员在 Web 后台统一创建与分配。</p>
     </div>
   </section>
 
@@ -451,11 +452,11 @@
     </div>
   </div>
 
-  <script defer src="/js/glass-ui.js?v=2.3.0"></script>
-  <script defer src="/js/raytrace.js?v=2.3.0"></script>
-  <script defer src="/js/api.js?v=2.3.0"></script>
-  <script defer src="/js/studio.js?v=2.3.0"></script>
-  <script defer src="/js/admin.js?v=2.3.0"></script>
-  <script defer src="/js/main.js?v=2.3.0"></script>
+  <script defer src="/js/glass-ui.js?v=2.3.1"></script>
+  <script defer src="/js/raytrace.js?v=2.3.1"></script>
+  <script defer src="/js/api.js?v=2.3.1"></script>
+  <script defer src="/js/studio.js?v=2.3.1"></script>
+  <script defer src="/js/admin.js?v=2.3.1"></script>
+  <script defer src="/js/main.js?v=2.3.1"></script>
 </body>
 </html>

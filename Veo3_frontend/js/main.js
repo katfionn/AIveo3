@@ -37,18 +37,34 @@
     closeDropdown();
   }
 
+  function syncTopBar() {
+    const bar = document.getElementById("top-glass-bar");
+    const brand = document.getElementById("top-bar-brand");
+    const scrolledTitle = document.getElementById("top-bar-scrolled-title");
+    const topSplitPill = document.getElementById("top-split-pill");
+    const mobileNewBtn = document.getElementById("mobile-new-session-btn");
+    const scrolled = window.scrollY > 56;
+
+    if (bar) bar.classList.toggle("scrolled", scrolled);
+
+    if (currentView === "studio") {
+      if (brand) brand.classList.toggle("hidden", scrolled);
+      if (scrolledTitle) scrolledTitle.classList.toggle("hidden", !scrolled);
+      // Hide top-bar "+ 新会话 | 历史" when at top (where waterfall header already shows title & controls)
+      if (topSplitPill) topSplitPill.classList.toggle("top-pill-hidden", !scrolled);
+      if (mobileNewBtn) mobileNewBtn.classList.toggle("top-pill-hidden", !scrolled);
+    } else {
+      if (brand) brand.classList.remove("hidden");
+      if (scrolledTitle) scrolledTitle.classList.add("hidden");
+      if (topSplitPill) topSplitPill.classList.remove("top-pill-hidden");
+      if (mobileNewBtn) mobileNewBtn.classList.remove("top-pill-hidden");
+    }
+  }
+
   function initMorphingTopBar() {
     const updateBar = () => {
       scrollRaf = null;
-      const bar = document.getElementById("top-glass-bar");
-      const brand = document.getElementById("top-bar-brand");
-      const scrolledTitle = document.getElementById("top-bar-scrolled-title");
-      const scrolled = window.scrollY > 56;
-      if (bar) bar.classList.toggle("scrolled", scrolled);
-      if (brand && scrolledTitle && currentView === "studio") {
-        brand.classList.toggle("hidden", scrolled);
-        scrolledTitle.classList.toggle("hidden", !scrolled);
-      }
+      syncTopBar();
     };
     window.addEventListener(
       "scroll",
@@ -57,6 +73,7 @@
       },
       { passive: true }
     );
+    syncTopBar();
   }
 
   function closeDropdown() {
@@ -106,6 +123,9 @@
     }
     currentView = view;
     closeDropdown();
+    if (window.AIVeo3UI && window.AIVeo3UI.closeAllSelects) {
+      window.AIVeo3UI.closeAllSelects();
+    }
     if (window.AIVeo3Studio && window.AIVeo3Studio.closeDrawer) {
       window.AIVeo3Studio.closeDrawer();
     }
@@ -117,16 +137,23 @@
       document.getElementById("studio-view").classList.toggle("hidden", view !== "studio");
       document.getElementById("portfolio-view").classList.toggle("hidden", view !== "portfolio");
       document.getElementById("admin-view").classList.toggle("hidden", view !== "admin");
-      document.getElementById("top-bar-brand").classList.remove("hidden");
-      document.getElementById("top-bar-scrolled-title").classList.add("hidden");
+      syncTopBar();
     });
 
     if (view === "portfolio") {
       window.AIVeo3Studio.loadPortfolio();
+      window.scrollTo({ top: 0, behavior: "instant" });
+      syncTopBar();
     } else if (view === "admin") {
       window.AIVeo3Admin.open();
+      window.scrollTo({ top: 0, behavior: "instant" });
+      syncTopBar();
+    } else if (view === "studio") {
+      if (window.AIVeo3Studio && window.AIVeo3Studio.scrollToLatest) {
+        window.AIVeo3Studio.scrollToLatest("instant");
+      }
+      requestAnimationFrame(syncTopBar);
     }
-    window.scrollTo({ top: 0, behavior: "instant" });
   }
 
   function openLogoutModal() {
@@ -219,6 +246,7 @@
 
   window.AIVeo3Main = {
     switchView,
+    syncTopBar,
     triggerPwaInstall,
     handleUnauthorized() {
       setToken("");

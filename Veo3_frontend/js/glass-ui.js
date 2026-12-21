@@ -1,20 +1,91 @@
-/* AIVeo3 Studio v2.3 — Stitch Custom Glass Dropdown & Modern UI Controls */
+/* AIVeo3 Studio v2.3.1 — Portal-Based Stitch Glass Dropdown & Modern UI Controls */
 
 (function () {
+  let activeWrap = null;
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function cleanupOrphanedMenus() {
+    document.querySelectorAll(".glass-select-portal").forEach((menu) => {
+      if (!menu._ownerWrap || !document.body.contains(menu._ownerWrap)) {
+        menu.remove();
+      }
+    });
+  }
+
+  function positionPortalMenu(wrap, trigger, menu, preferredDir) {
+    const rect = trigger.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const margin = 10;
+    const gap = 8;
+
+    menu.style.visibility = "hidden";
+    menu.classList.remove("hidden");
+    menu.style.maxHeight = "260px";
+
+    const menuWidth = Math.min(Math.max(rect.width, 180), Math.min(360, vw - margin * 2));
+    menu.style.width = `${menuWidth}px`;
+
+    const measuredH = Math.min(menu.scrollHeight || 220, 260);
+    const spaceAbove = rect.top - margin - gap;
+    const spaceBelow = vh - rect.bottom - margin - gap;
+
+    let dropDir = preferredDir || "down";
+    if (dropDir === "up") {
+      if (spaceAbove < Math.min(measuredH, 140) && spaceBelow > spaceAbove) {
+        dropDir = "down";
+      }
+    } else if (spaceBelow < Math.min(measuredH, 160) && spaceAbove > spaceBelow) {
+      dropDir = "up";
+    }
+
+    const avail = dropDir === "up" ? Math.max(110, spaceAbove) : Math.max(110, spaceBelow);
+    const finalH = Math.min(measuredH, avail, 260);
+    menu.style.maxHeight = `${Math.floor(avail)}px`;
+
+    let left = rect.left;
+    if (left + menuWidth > vw - margin) {
+      left = Math.max(margin, rect.right - menuWidth);
+    }
+    if (left < margin) left = margin;
+
+    let top;
+    if (dropDir === "up") {
+      top = Math.max(margin, rect.top - gap - finalH);
+    } else {
+      top = Math.min(vh - margin - finalH, rect.bottom + gap);
+    }
+
+    menu.dataset.drop = dropDir;
+    wrap.dataset.drop = dropDir;
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+    menu.style.visibility = "visible";
+  }
+
   function closeAllSelects(exceptWrap) {
     document.querySelectorAll('.glass-select-wrap[data-open="true"]').forEach((wrap) => {
       if (wrap === exceptWrap) return;
       wrap.removeAttribute("data-open");
       const btn = wrap.querySelector(".glass-select-trigger");
-      const menu = wrap.querySelector(".glass-select-menu");
+      const menu = wrap._portalMenu;
       if (btn) btn.setAttribute("aria-expanded", "false");
       if (menu) menu.classList.add("hidden");
     });
+    if (!exceptWrap) activeWrap = null;
+    cleanupOrphanedMenus();
   }
 
   function renderSelectOptions(selectEl, wrap) {
     const valEl = wrap.querySelector(".glass-select-value");
-    const menu = wrap.querySelector(".glass-select-menu");
+    const menu = wrap._portalMenu;
     const btn = wrap.querySelector(".glass-select-trigger");
     if (!valEl || !menu || !btn) return;
 
@@ -52,14 +123,6 @@
     });
   }
 
-  function escapeHtml(str) {
-    return String(str ?? "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
-
   function upgradeOneSelect(selectEl) {
     if (!selectEl || selectEl.tagName !== "SELECT") return;
     if (selectEl.dataset.glassUpgraded === "1") {
@@ -68,6 +131,7 @@
       return;
     }
 
+    cleanupOrphanedMenus();
     selectEl.dataset.glassUpgraded = "1";
     const wrap = document.createElement("div");
     wrap.className = "glass-select-wrap";
@@ -78,10 +142,10 @@
       wrap.style.width = selectEl.style.width;
     }
 
-    const dropDir =
+    const preferredDir =
       selectEl.dataset.drop ||
       (selectEl.closest("#morph-composer") ? "up" : "down");
-    wrap.dataset.drop = dropDir;
+    wrap.dataset.drop = preferredDir;
 
     const parent = selectEl.parentNode;
     parent.insertBefore(wrap, selectEl);
@@ -103,12 +167,18 @@
       <span class="glass-select-chevron" aria-hidden="true">▾</span>
     `;
 
+    // Portal menu to document.body so parent overflow/clip never obscures it
     const menu = document.createElement("div");
-    menu.className = "glass-select-menu hidden";
+    menu.className = "glass-select-menu glass-select-portal hidden";
     menu.setAttribute("role", "listbox");
+    menu._ownerWrap = wrap;
+    menu.addEventListener("mousedown", (e) => e.stopPropagation());
+    menu.addEventListener("click", (e) => e.stopPropagation());
+    document.body.appendChild(menu);
 
+    wrap._portalMenu = menu;
+    wrap._preferredDir = preferredDir;
     wrap.appendChild(trigger);
-    wrap.appendChild(menu);
 
     renderSelectOptions(selectEl, wrap);
 
@@ -118,22 +188,15 @@
       closeAllSelects(isOpen ? null : wrap);
       if (!isOpen) {
         renderSelectOptions(selectEl, wrap);
-        // Smart viewport collision check for drop direction
-        const rect = trigger.getBoundingClientRect();
-        const spaceBelow = window.innerHeight - rect.bottom;
-        const spaceAbove = rect.top;
-        if (dropDir === "up" || (spaceBelow < 220 && spaceAbove > spaceBelow)) {
-          wrap.dataset.drop = "up";
-        } else {
-          wrap.dataset.drop = "down";
-        }
+        positionPortalMenu(wrap, trigger, menu, preferredDir);
         wrap.setAttribute("data-open", "true");
         trigger.setAttribute("aria-expanded", "true");
-        menu.classList.remove("hidden");
+        activeWrap = wrap;
       } else {
         wrap.removeAttribute("data-open");
         trigger.setAttribute("aria-expanded", "false");
         menu.classList.add("hidden");
+        activeWrap = null;
       }
     };
 
@@ -155,12 +218,25 @@
       }
     };
 
-    // Keep UI synced if native select changes programmatically
     selectEl.addEventListener("change", () => renderSelectOptions(selectEl, wrap));
+  }
+
+  function repositionActiveMenu() {
+    if (!activeWrap) return;
+    if (!document.body.contains(activeWrap)) {
+      closeAllSelects();
+      return;
+    }
+    const trigger = activeWrap.querySelector(".glass-select-trigger");
+    const menu = activeWrap._portalMenu;
+    if (trigger && menu && !menu.classList.contains("hidden")) {
+      positionPortalMenu(activeWrap, trigger, menu, activeWrap._preferredDir);
+    }
   }
 
   function upgradeSelects(root = document) {
     if (!root || !root.querySelectorAll) return;
+    cleanupOrphanedMenus();
     root.querySelectorAll("select.glass-select").forEach(upgradeOneSelect);
   }
 
@@ -178,6 +254,15 @@
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") closeAllSelects();
   });
+  window.addEventListener("resize", repositionActiveMenu, { passive: true });
+  window.addEventListener(
+    "scroll",
+    (e) => {
+      if (activeWrap && activeWrap._portalMenu && e.target === activeWrap._portalMenu) return;
+      repositionActiveMenu();
+    },
+    { passive: true, capture: true }
+  );
 
   window.AIVeo3UI = {
     upgradeSelects,
