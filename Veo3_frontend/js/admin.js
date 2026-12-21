@@ -1,4 +1,4 @@
-/* AIVeo3 Admin Console v2.2 — Observability Logs (Legacy v1 Compat), Live API Model Sync, Global Media Library, WebDAV & Users */
+/* AIVeo3 Admin Console v2.3 — Observability Logs (Legacy v1 Compat), Provider Editor (FastGPT-grade depth), Live API Model Sync, Global Media Library, WebDAV & Users */
 
 (function () {
   const { request, toast, mediaUrlWithAuth } = window.AIVeo3API;
@@ -11,6 +11,9 @@
     showRawJson: false,
     fetchedModels: [],
     selectedModelIds: new Set(),
+    editDraft: null,
+    editTab: "basic",
+    editModelSearch: "",
   };
 
   const CAP_LABELS = {
@@ -22,6 +25,7 @@
     tvc: "TVC",
     ecommerce: "电商图",
   };
+  const ALL_CAPS = Object.keys(CAP_LABELS);
 
   function esc(str) {
     return String(str ?? "")
@@ -34,6 +38,12 @@
   function fmtTime(iso) {
     if (!iso) return "-";
     return String(iso).replace("T", " ").replace("Z", "").slice(5, 19);
+  }
+
+  function upgradeSelects(root) {
+    if (window.AIVeo3UI && typeof window.AIVeo3UI.upgradeSelects === "function") {
+      window.AIVeo3UI.upgradeSelects(root);
+    }
   }
 
   const TAB_TITLES = {
@@ -103,6 +113,12 @@
     }
   }
 
+  function closeProviderEditModal() {
+    const modal = document.getElementById("provider-edit-modal");
+    if (modal) modal.classList.add("hidden");
+    state.editDraft = null;
+  }
+
   function init() {
     document.querySelectorAll(".admin-nav-btn").forEach((btn) => {
       btn.onclick = () => switchTab(btn.dataset.tab);
@@ -156,6 +172,35 @@
       document.getElementById("log-modal-body").classList.toggle("hidden", !state.showRawJson);
       document.getElementById("log-raw-toggle-btn").textContent = state.showRawJson ? "结构化视图" : "原始 JSON";
     };
+
+    // Provider Edit Modal bindings
+    const peModal = document.getElementById("provider-edit-modal");
+    const peClose = document.getElementById("pe-close-btn");
+    const peCancel = document.getElementById("pe-cancel-btn");
+    const peSave = document.getElementById("pe-save-btn");
+    const peTest = document.getElementById("pe-test-btn");
+    if (peClose) peClose.onclick = closeProviderEditModal;
+    if (peCancel) peCancel.onclick = closeProviderEditModal;
+    if (peModal) {
+      peModal.onclick = (e) => {
+        if (e.target === peModal) closeProviderEditModal();
+      };
+    }
+    document.querySelectorAll("[data-pe-tab]").forEach((btn) => {
+      btn.onclick = () => {
+        syncEditDraftFromDom();
+        state.editTab = btn.dataset.peTab;
+        renderProviderEditModalBody();
+      };
+    });
+    if (peTest) peTest.onclick = testProviderEditDraft;
+    if (peSave) peSave.onclick = saveProviderEditDraft;
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && peModal && !peModal.classList.contains("hidden")) {
+        closeProviderEditModal();
+      }
+    });
   }
 
   function openLogInspector(lg) {
@@ -208,7 +253,7 @@
   }
 
   /* ================================================================
-     1. Overview & Human-Readable LLM Observability Logs (v1 + v2.2)
+     1. Overview & Human-Readable LLM Observability Logs (v1 + v2.3)
      ================================================================ */
   async function renderOverviewTab() {
     const root = document.getElementById("admin-content");
@@ -251,7 +296,7 @@
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <input id="log-filter-ip" class="glass-input" style="width:140px;" placeholder="按 IP 筛选" />
             <input id="log-filter-search" class="glass-input" style="width:180px;" placeholder="搜索提示词/模型/用户" />
-            <select id="log-filter-status" class="glass-select" style="width:110px;">
+            <select id="log-filter-status" class="glass-select" style="width:120px;">
               <option value="">全部状态</option>
               <option value="success">成功</option>
               <option value="error">失败</option>
@@ -279,6 +324,7 @@
         </div>
       </div>
     `;
+    upgradeSelects(root);
 
     const fillRows = (items) => {
       const tbody = document.getElementById("logs-tbody");
@@ -322,8 +368,16 @@
   }
 
   /* ================================================================
-     2. Dynamic Provider & Live API Model Discovery Config
+     2. Dynamic Provider & Live API Model Discovery Config + Editor
      ================================================================ */
+  function getAllVariants() {
+    const out = [];
+    ((state.catalog && state.catalog.providers) || []).forEach((p) => {
+      (p.variants || []).forEach((v) => out.push({ ...v, provider_name: p.name }));
+    });
+    return out;
+  }
+
   async function renderProvidersTab() {
     const root = document.getElementById("admin-content");
     const [catalog, accRes] = await Promise.all([
@@ -335,16 +389,13 @@
     state.fetchedModels = [];
     state.selectedModelIds = new Set();
 
-    const allVariants = [];
-    (catalog.providers || []).forEach((p) => {
-      (p.variants || []).forEach((v) => allVariants.push({ ...v, provider_name: p.name }));
-    });
+    const allVariants = getAllVariants();
 
     root.innerHTML = `
       <div class="glass-card" style="padding:20px;">
         <h2>添加服务商账号（实时拉取接口模型）</h2>
         <p class="muted-text" style="margin-bottom:14px;">
-          接口地址与变体统一维护于 <code>providers.json</code>；模型列表不再写死，填写凭证后点击「从接口实时获取模型」即可从服务商 API 拉取并勾选启用。前端仅读取后台已保存的模型列表。
+          接口地址与变体统一维护于 <code>providers.json</code>；模型列表不再写死，填写凭证后点击「从接口实时获取模型」即可从服务商 API 拉取并勾选启用。已添加的服务商可随时点击「编辑」进行高级参数与单模型能力微调。
         </p>
         <form id="add-account-form" class="form-stack">
           <div class="form-grid-2">
@@ -390,7 +441,7 @@
         <div class="table-wrap">
           <table class="glass-table">
             <thead>
-              <tr><th>名称</th><th>服务商 / 变体</th><th>已启用模型数</th><th>状态</th><th>操作</th></tr>
+              <tr><th>名称</th><th>服务商 / 变体</th><th>已启用模型数</th><th>优先级 / 状态</th><th>操作</th></tr>
             </thead>
             <tbody id="accounts-tbody"></tbody>
           </table>
@@ -400,7 +451,7 @@
 
     const collectCredentials = () => {
       const credentials = {};
-      document.querySelectorAll("[data-cred-key]").forEach((el) => {
+      document.querySelectorAll("#add-account-form [data-cred-key]").forEach((el) => {
         credentials[el.dataset.credKey] = el.value.trim();
       });
       return credentials;
@@ -463,7 +514,8 @@
         <div><strong>默认接口地址模板：</strong><code>${esc(v.base_url)}</code></div>
         <div style="margin-top:4px;">${esc(v.description)}</div>
       `;
-      document.getElementById("dynamic-credential-fields").innerHTML = (v.config_fields || [])
+      const fieldsHost = document.getElementById("dynamic-credential-fields");
+      fieldsHost.innerHTML = (v.config_fields || [])
         .map((f) => {
           if (f.type === "select") {
             return `
@@ -487,6 +539,7 @@
         })
         .join("");
 
+      upgradeSelects(fieldsHost);
       const statusEl = document.getElementById("live-models-status");
       if (statusEl) statusEl.textContent = "请先填写上方接口凭证，然后点击「从接口实时获取模型」。";
       renderLiveModelsGrid();
@@ -494,6 +547,7 @@
 
     document.getElementById("variant-select").onchange = renderVariantFields;
     renderVariantFields();
+    upgradeSelects(root);
 
     document.getElementById("fetch-live-models-btn").onclick = async () => {
       const btn = document.getElementById("fetch-live-models-btn");
@@ -591,19 +645,28 @@
     } else {
       tbody.innerHTML = "";
       state.accounts.forEach((acc) => {
+        const isDef = acc.extra_config && acc.extra_config.is_default;
         const tr = document.createElement("tr");
         tr.innerHTML = `
-          <td><strong>${esc(acc.name)}</strong></td>
+          <td>
+            <strong>${esc(acc.name)}</strong>
+            ${isDef ? `<span class="pill-badge" style="margin-left:6px;">默认</span>` : ""}
+          </td>
           <td>${esc(acc.provider)} · <code>${esc(acc.variant_id)}</code></td>
-          <td>${(acc.enabled_models || []).length} 个模型</td>
-          <td>${acc.is_enabled ? `<span class="pill-badge pill-success">已启用</span>` : `<span class="pill-badge pill-warn">已停用</span>`}</td>
+          <td class="mono-num">${(acc.enabled_models || []).length} 个模型</td>
+          <td>
+            <span class="pill-badge mono-num" title="路由优先级">P${acc.priority ?? 100}</span>
+            ${acc.is_enabled ? `<span class="pill-badge pill-success">已启用</span>` : `<span class="pill-badge pill-warn">已停用</span>`}
+          </td>
           <td style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn-primary btn-xs edit-btn" type="button">编辑</button>
             <button class="btn-ghost btn-xs sync-btn" type="button">↻ 同步模型</button>
             <button class="btn-ghost btn-xs test-btn" type="button">测通</button>
             <button class="btn-ghost btn-xs toggle-btn" type="button">${acc.is_enabled ? "停用" : "启用"}</button>
             <button class="btn-ghost btn-xs btn-danger del-btn" type="button">删除</button>
           </td>
         `;
+        tr.querySelector(".edit-btn").onclick = () => openProviderEditModal(acc.id);
         tr.querySelector(".sync-btn").onclick = async (ev) => {
           const b = ev.currentTarget;
           b.disabled = true;
@@ -642,6 +705,535 @@
         };
         tbody.appendChild(tr);
       });
+    }
+  }
+
+  /* ================================================================
+     2b. Provider Account Editor Modal (FastGPT-grade capability depth)
+     ================================================================ */
+  async function openProviderEditModal(accountId) {
+    try {
+      const res = await request(`/api/admin/accounts/${accountId}`);
+      const acc = res.account;
+      if (!acc) return toast("未找到该服务商账号", true);
+
+      const enabledSet = new Set(acc.enabled_models || []);
+      const catalogMap = new Map();
+      (acc.models_catalog || []).forEach((m) => {
+        if (m && m.id) {
+          catalogMap.set(m.id, {
+            id: m.id,
+            name: m.name || m.id,
+            capabilities: Array.isArray(m.capabilities) ? [...m.capabilities] : ["text2video", "image2video", "text2image", "image_edit"],
+            estimated_cost_usd: m.estimated_cost_usd ?? 0,
+            enabled: enabledSet.has(m.id),
+          });
+        }
+      });
+      (acc.enabled_models || []).forEach((mid) => {
+        if (!catalogMap.has(mid)) {
+          catalogMap.set(mid, {
+            id: mid,
+            name: mid,
+            capabilities: ["text2video", "image2video", "text2image", "image_edit", "tvc", "ecommerce"],
+            estimated_cost_usd: 0,
+            enabled: true,
+          });
+        }
+      });
+
+      const extra = acc.extra_config || {};
+      let headersText = "";
+      if (extra.custom_headers && typeof extra.custom_headers === "object" && Object.keys(extra.custom_headers).length) {
+        headersText = JSON.stringify(extra.custom_headers, null, 2);
+      }
+
+      state.editDraft = {
+        id: acc.id,
+        name: acc.name || "",
+        variant_id: acc.variant_id || "",
+        priority: acc.priority ?? 100,
+        is_enabled: !!acc.is_enabled,
+        masked_credentials: acc.credentials || {},
+        credentials_edits: {},
+        extra_config: {
+          base_url_override: extra.base_url_override || (acc.credentials && acc.credentials.custom_base_url) || "",
+          timeout_sec: extra.timeout_sec ?? 120,
+          max_concurrency: extra.max_concurrency ?? 5,
+          proxy_url: extra.proxy_url || "",
+          custom_headers_text: headersText,
+          notes: extra.notes || "",
+          is_default: !!extra.is_default,
+        },
+        models: Array.from(catalogMap.values()),
+      };
+      state.editTab = "basic";
+      state.editModelSearch = "";
+
+      document.getElementById("pe-modal-title").textContent = `编辑服务商 · ${acc.name}`;
+      document.getElementById("pe-modal-sub").textContent = `${acc.provider} / ${acc.variant_id} · 修改凭证、高级连接参数及单模型能力映射`;
+      const statusEl = document.getElementById("pe-test-status");
+      if (statusEl) statusEl.textContent = "";
+
+      renderProviderEditModalBody();
+      document.getElementById("provider-edit-modal").classList.remove("hidden");
+    } catch (err) {
+      toast(err.message || "加载服务商详情失败", true);
+    }
+  }
+
+  function syncEditDraftFromDom() {
+    const d = state.editDraft;
+    if (!d) return;
+    if (state.editTab === "basic") {
+      const nameEl = document.getElementById("pe-name");
+      const varEl = document.getElementById("pe-variant");
+      const prioEl = document.getElementById("pe-priority");
+      const enEl = document.getElementById("pe-enabled");
+      const defEl = document.getElementById("pe-is-default");
+      if (nameEl) d.name = nameEl.value.trim();
+      if (varEl) d.variant_id = varEl.value;
+      if (prioEl) d.priority = parseInt(prioEl.value || "100", 10) || 100;
+      if (enEl) d.is_enabled = enEl.checked;
+      if (defEl) d.extra_config.is_default = defEl.checked;
+      document.querySelectorAll("#pe-modal-body [data-pe-cred]").forEach((el) => {
+        const key = el.dataset.peCred;
+        const val = el.value.trim();
+        if (el.type === "password") {
+          if (val) d.credentials_edits[key] = val;
+        } else {
+          d.credentials_edits[key] = val;
+        }
+      });
+    } else if (state.editTab === "advanced") {
+      const baseEl = document.getElementById("pe-base-url");
+      const toEl = document.getElementById("pe-timeout-sec");
+      const concEl = document.getElementById("pe-max-concurrency");
+      const proxyEl = document.getElementById("pe-proxy-url");
+      const hdrEl = document.getElementById("pe-custom-headers");
+      const notesEl = document.getElementById("pe-notes");
+      if (baseEl) d.extra_config.base_url_override = baseEl.value.trim();
+      if (toEl) d.extra_config.timeout_sec = Math.max(5, parseInt(toEl.value || "120", 10) || 120);
+      if (concEl) d.extra_config.max_concurrency = Math.max(1, parseInt(concEl.value || "5", 10) || 5);
+      if (proxyEl) d.extra_config.proxy_url = proxyEl.value.trim();
+      if (hdrEl) d.extra_config.custom_headers_text = hdrEl.value;
+      if (notesEl) d.extra_config.notes = notesEl.value.trim();
+    }
+  }
+
+  function renderProviderEditModalBody() {
+    const d = state.editDraft;
+    const body = document.getElementById("pe-modal-body");
+    if (!d || !body) return;
+
+    document.querySelectorAll("[data-pe-tab]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.peTab === state.editTab);
+    });
+
+    const allVariants = getAllVariants();
+    const currentVariant = allVariants.find((v) => v.id === d.variant_id) || allVariants[0];
+
+    if (state.editTab === "basic") {
+      const credFieldsHtml = ((currentVariant && currentVariant.config_fields) || [])
+        .map((f) => {
+          const maskedVal = d.masked_credentials[f.key] || "";
+          const editedVal = d.credentials_edits[f.key];
+          if (f.type === "select") {
+            const cur = editedVal !== undefined ? editedVal : (maskedVal || f.default || "");
+            return `
+              <div class="field-group">
+                <label>${esc(f.label)}${f.required ? '<span class="req-star">*</span>' : ""}</label>
+                <select data-pe-cred="${esc(f.key)}" class="glass-select">
+                  ${(f.options || []).map((o) => `<option value="${esc(o)}" ${o === cur ? "selected" : ""}>${esc(o)}</option>`).join("")}
+                </select>
+                <span class="muted-text" style="font-size:11px;">${esc(f.help || "")}</span>
+              </div>
+            `;
+          }
+          if (f.type === "password") {
+            const ph = maskedVal ? `已加密保存 (${maskedVal})，留空则保持不变` : (f.placeholder || "");
+            return `
+              <div class="field-group">
+                <label>${esc(f.label)}${f.required ? '<span class="req-star">*</span>' : ""}</label>
+                <input type="password" data-pe-cred="${esc(f.key)}" class="glass-input"
+                       placeholder="${esc(ph)}" value="${esc(editedVal || "")}" autocomplete="new-password" />
+                <span class="muted-text" style="font-size:11px;">${esc(f.help || "留空将自动保留原密钥")}</span>
+              </div>
+            `;
+          }
+          const curVal = editedVal !== undefined ? editedVal : (maskedVal || f.default || "");
+          return `
+            <div class="field-group">
+              <label>${esc(f.label)}${f.required ? '<span class="req-star">*</span>' : ""}</label>
+              <input type="text" data-pe-cred="${esc(f.key)}" class="glass-input"
+                     placeholder="${esc(f.placeholder || "")}" value="${esc(curVal)}" />
+              <span class="muted-text" style="font-size:11px;">${esc(f.help || "")}</span>
+            </div>
+          `;
+        })
+        .join("");
+
+      body.innerHTML = `
+        <div class="form-stack">
+          <div class="form-grid-2">
+            <div class="field-group">
+              <label>账号备注名称<span class="req-star">*</span></label>
+              <input id="pe-name" class="glass-input" value="${esc(d.name)}" required />
+            </div>
+            <div class="field-group">
+              <label>服务商与接口变体<span class="req-star">*</span></label>
+              <select id="pe-variant" class="glass-select">
+                ${allVariants.map((v) => `<option value="${esc(v.id)}" ${v.id === d.variant_id ? "selected" : ""}>${esc(v.provider_name)} — ${esc(v.name)}</option>`).join("")}
+              </select>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="field-group">
+              <label>路由优先级（数值越小越优先）</label>
+              <input id="pe-priority" type="number" min="1" max="9999" class="glass-input mono-num" value="${d.priority}" />
+            </div>
+            <div class="field-group" style="justify-content:center;gap:10px;padding-top:16px;">
+              <label class="checkbox-inline">
+                <input type="checkbox" id="pe-enabled" ${d.is_enabled ? "checked" : ""} />
+                <span>启用此服务商通道</span>
+              </label>
+              <label class="checkbox-inline">
+                <input type="checkbox" id="pe-is-default" ${d.extra_config.is_default ? "checked" : ""} />
+                <span>标记为默认首选通道</span>
+              </label>
+            </div>
+          </div>
+
+          ${currentVariant ? `
+            <div class="policy-banner">
+              <div><strong>默认接口地址模板：</strong><code>${esc(currentVariant.base_url)}</code></div>
+              <div style="margin-top:4px;">${esc(currentVariant.description || "")}</div>
+            </div>
+          ` : ""}
+
+          <div class="form-grid-2">${credFieldsHtml}</div>
+        </div>
+      `;
+
+      const varSelect = document.getElementById("pe-variant");
+      if (varSelect) {
+        varSelect.onchange = () => {
+          syncEditDraftFromDom();
+          d.variant_id = varSelect.value;
+          renderProviderEditModalBody();
+        };
+      }
+      upgradeSelects(body);
+    } else if (state.editTab === "advanced") {
+      body.innerHTML = `
+        <div class="form-stack">
+          <div class="field-group">
+            <label>自定义 Base URL / 中转网关覆盖（可选）</label>
+            <input id="pe-base-url" class="glass-input mono-num" value="${esc(d.extra_config.base_url_override || "")}"
+                   placeholder="留空使用默认接口地址；填写例如 https://api.my-gateway.com/v1" />
+            <span class="muted-text" style="font-size:11px;">支持私有中转、企业网关或兼容 OpenAI / Gemini 协议的反向代理地址。</span>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="field-group">
+              <label>单次请求超时时间（秒）</label>
+              <input id="pe-timeout-sec" type="number" min="5" max="1800" class="glass-input mono-num" value="${d.extra_config.timeout_sec}" />
+            </div>
+            <div class="field-group">
+              <label>最大并发请求数</label>
+              <input id="pe-max-concurrency" type="number" min="1" max="100" class="glass-input mono-num" value="${d.extra_config.max_concurrency}" />
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label>HTTP / SOCKS 代理地址（可选）</label>
+            <input id="pe-proxy-url" class="glass-input mono-num" value="${esc(d.extra_config.proxy_url || "")}"
+                   placeholder="例如：http://127.0.0.1:7890 或 socks5://proxy.internal:1080" />
+          </div>
+
+          <div class="field-group">
+            <label>自定义 HTTP 请求头 JSON（可选）</label>
+            <textarea id="pe-custom-headers" class="glass-textarea mono-num" rows="4"
+                      placeholder='例如：{"X-Workspace-Id": "prod-01", "CF-Access-Client-Id": "..."}'>${esc(d.extra_config.custom_headers_text || "")}</textarea>
+            <span class="muted-text" style="font-size:11px;">必须为合法 JSON 对象，将在调用该服务商接口时自动附加到请求头中。</span>
+          </div>
+
+          <div class="field-group">
+            <label>运维备注</label>
+            <textarea id="pe-notes" class="glass-textarea" rows="2" placeholder="记录计费周期、额度限制或账号归属人等内部备注...">${esc(d.extra_config.notes || "")}</textarea>
+          </div>
+        </div>
+      `;
+    } else if (state.editTab === "models") {
+      const enabledCount = d.models.filter((m) => m.enabled).length;
+      body.innerHTML = `
+        <div class="form-stack">
+          <div class="live-models-toolbar">
+            <button type="button" id="pe-sync-models-btn" class="btn-primary btn-sm">↻ 从接口实时同步模型</button>
+            <input id="pe-models-search" class="glass-input" style="max-width:220px;" value="${esc(state.editModelSearch)}" placeholder="搜索模型 ID 或别名..." />
+            <button type="button" id="pe-select-all-btn" class="btn-ghost btn-xs">全选</button>
+            <button type="button" id="pe-clear-all-btn" class="btn-ghost btn-xs">全部停用</button>
+            <span class="muted-text mono-num" style="font-size:12px;margin-left:auto;">已启用 ${enabledCount} / ${d.models.length}</span>
+          </div>
+
+          <div class="live-models-toolbar">
+            <input id="pe-add-model-input" class="glass-input" style="max-width:280px;" placeholder="手动新增模型 ID（如 veo-3.1-fast）" />
+            <button type="button" id="pe-add-model-btn" class="btn-ghost btn-sm">+ 添加自定义模型</button>
+          </div>
+
+          <div id="pe-models-list" class="pe-models-list"></div>
+        </div>
+      `;
+
+      const renderModelCards = () => {
+        const listEl = document.getElementById("pe-models-list");
+        if (!listEl) return;
+        const kw = (state.editModelSearch || "").trim().toLowerCase();
+        const visible = d.models.filter((m) => {
+          if (!kw) return true;
+          return (
+            m.id.toLowerCase().includes(kw) ||
+            (m.name || "").toLowerCase().includes(kw) ||
+            (m.capabilities || []).some((c) => c.toLowerCase().includes(kw))
+          );
+        });
+
+        if (!visible.length) {
+          listEl.innerHTML = `<div class="muted-text" style="padding:18px;text-align:center;">暂无匹配的模型。可点击「从接口实时同步模型」或手动添加模型 ID。</div>`;
+          return;
+        }
+
+        listEl.innerHTML = "";
+        visible.forEach((m) => {
+          const card = document.createElement("div");
+          card.className = `pe-model-card ${m.enabled ? "enabled" : ""}`;
+          card.innerHTML = `
+            <div class="pe-model-top">
+              <label class="checkbox-inline" style="flex:1;min-width:0;">
+                <input type="checkbox" class="pe-m-enable" ${m.enabled ? "checked" : ""} />
+                <strong class="mono-num" style="font-size:13px;overflow:hidden;text-overflow:ellipsis;">${esc(m.id)}</strong>
+              </label>
+              <button type="button" class="btn-ghost btn-xs btn-danger pe-m-remove">移除</button>
+            </div>
+            <div class="pe-model-inputs">
+              <div class="field-group">
+                <label style="font-size:11px;">显示别名</label>
+                <input type="text" class="glass-input pe-m-alias" value="${esc(m.name || m.id)}" placeholder="前端展示名称" />
+              </div>
+              <div class="field-group">
+                <label style="font-size:11px;">预估单次成本 (USD)</label>
+                <input type="number" step="0.001" min="0" class="glass-input mono-num pe-m-cost" value="${m.estimated_cost_usd ?? 0}" />
+              </div>
+            </div>
+            <div class="pe-cap-chips">
+              ${ALL_CAPS.map((cap) => {
+                const active = (m.capabilities || []).includes(cap);
+                return `<button type="button" class="pe-cap-chip ${active ? "active" : ""}" data-cap="${cap}">${esc(CAP_LABELS[cap])}</button>`;
+              }).join("")}
+            </div>
+          `;
+
+          const enCb = card.querySelector(".pe-m-enable");
+          enCb.onchange = () => {
+            m.enabled = enCb.checked;
+            card.classList.toggle("enabled", m.enabled);
+          };
+          card.querySelector(".pe-m-alias").oninput = (ev) => {
+            m.name = ev.target.value;
+          };
+          card.querySelector(".pe-m-cost").oninput = (ev) => {
+            m.estimated_cost_usd = parseFloat(ev.target.value || "0") || 0;
+          };
+          card.querySelectorAll(".pe-cap-chip").forEach((chip) => {
+            chip.onclick = () => {
+              const cap = chip.dataset.cap;
+              const idx = m.capabilities.indexOf(cap);
+              if (idx >= 0) m.capabilities.splice(idx, 1);
+              else m.capabilities.push(cap);
+              chip.classList.toggle("active", idx < 0);
+            };
+          });
+          card.querySelector(".pe-m-remove").onclick = () => {
+            d.models = d.models.filter((item) => item.id !== m.id);
+            renderProviderEditModalBody();
+          };
+          listEl.appendChild(card);
+        });
+      };
+
+      renderModelCards();
+
+      document.getElementById("pe-models-search").oninput = (e) => {
+        state.editModelSearch = e.target.value;
+        renderModelCards();
+      };
+      document.getElementById("pe-select-all-btn").onclick = () => {
+        d.models.forEach((m) => (m.enabled = true));
+        renderProviderEditModalBody();
+      };
+      document.getElementById("pe-clear-all-btn").onclick = () => {
+        d.models.forEach((m) => (m.enabled = false));
+        renderProviderEditModalBody();
+      };
+      document.getElementById("pe-add-model-btn").onclick = () => {
+        const inp = document.getElementById("pe-add-model-input");
+        const mid = (inp.value || "").trim();
+        if (!mid) return;
+        const existing = d.models.find((m) => m.id === mid);
+        if (existing) {
+          existing.enabled = true;
+        } else {
+          d.models.unshift({
+            id: mid,
+            name: mid,
+            capabilities: ["text2video", "image2video", "text2image", "image_edit", "tvc", "ecommerce"],
+            estimated_cost_usd: 0,
+            enabled: true,
+          });
+        }
+        inp.value = "";
+        renderProviderEditModalBody();
+      };
+      document.getElementById("pe-sync-models-btn").onclick = async () => {
+        const btn = document.getElementById("pe-sync-models-btn");
+        btn.disabled = true;
+        btn.textContent = "同步中...";
+        try {
+          const res = await request(`/api/admin/accounts/${d.id}/sync-models`, { method: "POST" });
+          if (!res.ok) {
+            toast(res.message || "实时同步失败", true);
+          } else {
+            const byId = new Map(d.models.map((m) => [m.id, m]));
+            (res.models || []).forEach((rm) => {
+              if (!rm || !rm.id) return;
+              if (!byId.has(rm.id)) {
+                d.models.push({
+                  id: rm.id,
+                  name: rm.name || rm.id,
+                  capabilities: Array.isArray(rm.capabilities) ? rm.capabilities : ["text2image"],
+                  estimated_cost_usd: rm.estimated_cost_usd ?? 0,
+                  enabled: !!rm.recommended_media,
+                });
+              }
+            });
+            toast(`✓ 已合并 ${(res.models || []).length} 个实时接口模型`);
+            renderProviderEditModalBody();
+          }
+        } catch (err) {
+          toast(err.message || "同步模型失败", true);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "↻ 从接口实时同步模型";
+        }
+      };
+    }
+  }
+
+  function buildEditPayload() {
+    syncEditDraftFromDom();
+    const d = state.editDraft;
+    if (!d) return null;
+
+    let parsedHeaders = {};
+    const rawHdr = (d.extra_config.custom_headers_text || "").trim();
+    if (rawHdr) {
+      try {
+        parsedHeaders = JSON.parse(rawHdr);
+        if (typeof parsedHeaders !== "object" || Array.isArray(parsedHeaders) || !parsedHeaders) {
+          throw new Error("自定义请求头必须是 JSON 对象");
+        }
+      } catch (err) {
+        toast(`自定义请求头 JSON 格式无效：${err.message}`, true);
+        return null;
+      }
+    }
+
+    const extra_config = {
+      base_url_override: d.extra_config.base_url_override || "",
+      timeout_sec: d.extra_config.timeout_sec || 120,
+      max_concurrency: d.extra_config.max_concurrency || 5,
+      proxy_url: d.extra_config.proxy_url || "",
+      custom_headers: parsedHeaders,
+      notes: d.extra_config.notes || "",
+      is_default: !!d.extra_config.is_default,
+    };
+
+    const enabled_models = d.models.filter((m) => m.enabled).map((m) => m.id);
+    const models_catalog = d.models.map((m) => ({
+      id: m.id,
+      name: (m.name || m.id).trim() || m.id,
+      capabilities: m.capabilities || [],
+      estimated_cost_usd: Number(m.estimated_cost_usd || 0),
+    }));
+
+    return {
+      name: d.name,
+      variant_id: d.variant_id,
+      priority: d.priority,
+      is_enabled: d.is_enabled,
+      credentials: { ...d.credentials_edits },
+      extra_config,
+      enabled_models,
+      models_catalog,
+    };
+  }
+
+  async function testProviderEditDraft() {
+    const payload = buildEditPayload();
+    if (!payload) return;
+    const btn = document.getElementById("pe-test-btn");
+    const statusEl = document.getElementById("pe-test-status");
+    btn.disabled = true;
+    btn.textContent = "测试中...";
+    if (statusEl) statusEl.textContent = "正在使用当前配置测试接口连通性...";
+    try {
+      const res = await request(`/api/admin/accounts/${state.editDraft.id}/test`, {
+        method: "POST",
+        body: JSON.stringify({
+          variant_id: payload.variant_id,
+          credentials: payload.credentials,
+          extra_config: payload.extra_config,
+        }),
+      });
+      if (statusEl) {
+        statusEl.innerHTML = res.ok
+          ? `<span style="color:#86efac;">✓ ${esc(res.message)} (${res.latency_ms} ms)</span>`
+          : `<span style="color:#fca5a5;">✗ ${esc(res.message || "连通性测试失败")}</span>`;
+      }
+      toast(res.ok ? `✓ ${res.message} (${res.latency_ms}ms)` : `✗ ${res.message}`, !res.ok);
+    } catch (err) {
+      if (statusEl) statusEl.innerHTML = `<span style="color:#fca5a5;">✗ ${esc(err.message)}</span>`;
+      toast(err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "⚡ 测试连通性";
+    }
+  }
+
+  async function saveProviderEditDraft() {
+    const payload = buildEditPayload();
+    if (!payload) return;
+    if (!payload.name) {
+      toast("请填写账号备注名称", true);
+      return;
+    }
+    const btn = document.getElementById("pe-save-btn");
+    btn.disabled = true;
+    btn.textContent = "保存中...";
+    try {
+      await request(`/api/admin/accounts/${state.editDraft.id}`, {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+      toast("服务商配置已更新");
+      closeProviderEditModal();
+      await renderProvidersTab();
+    } catch (err) {
+      toast(err.message || "保存失败", true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "保存修改";
     }
   }
 
@@ -693,6 +1285,7 @@
         </div>
       </div>
     `;
+    upgradeSelects(root);
 
     const fillMedia = (items) => {
       const tbody = document.getElementById("ml-tbody");
@@ -870,6 +1463,7 @@
         </div>
       </div>
     `;
+    upgradeSelects(root);
 
     document.getElementById("create-user-form").onsubmit = async (e) => {
       e.preventDefault();
@@ -932,5 +1526,5 @@
     });
   }
 
-  window.AIVeo3Admin = { init, open, switchTab };
+  window.AIVeo3Admin = { init, open, switchTab, openProviderEditModal };
 })();
