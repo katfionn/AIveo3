@@ -1,6 +1,6 @@
-/* AIVeo3 Studio PWA Service Worker — App Shell Precache, Thumbnail Cache-First LRU & Offline Fallback */
+/* AIVeo3 Studio PWA Service Worker v2.3.0 — App Shell Precache, Thumbnail Cache-First LRU & Offline Fallback */
 
-const SW_VERSION = "aiveo3-v2.1.1";
+const SW_VERSION = "aiveo3-v2.3.0";
 const SHELL_CACHE = `${SW_VERSION}-shell`;
 const THUMB_CACHE = `${SW_VERSION}-thumbs`;
 const MAX_THUMB_ENTRIES = 160;
@@ -8,12 +8,13 @@ const MAX_THUMB_ENTRIES = 160;
 const SHELL_ASSETS = [
   "/",
   "/manifest.webmanifest",
-  "/styles/glass-theme.css?v=2.1.1",
-  "/js/raytrace.js?v=2.1.0",
-  "/js/api.js?v=2.1.0",
-  "/js/studio.js?v=2.1.0",
-  "/js/admin.js?v=2.1.1",
-  "/js/main.js?v=2.1.1",
+  "/styles/glass-theme.css?v=2.3.0",
+  "/js/glass-ui.js?v=2.3.0",
+  "/js/raytrace.js?v=2.3.0",
+  "/js/api.js?v=2.3.0",
+  "/js/studio.js?v=2.3.0",
+  "/js/admin.js?v=2.3.0",
+  "/js/main.js?v=2.3.0",
   "/assets/logo.png",
   "/assets/icons/icon-192.png",
 ];

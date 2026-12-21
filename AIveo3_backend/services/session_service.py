@@ -80,7 +80,7 @@ def list_sessions(user_id: str) -> List[Dict[str, Any]]:
             """
             SELECT s.*,
                    COALESCE(
-                       (SELECT m.prompt FROM session_messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.turn_index ASC, m.created_at ASC LIMIT 1),
+                       (SELECT COALESCE(NULLIF(m.display_prompt, ''), m.prompt) FROM session_messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.turn_index ASC, m.created_at ASC LIMIT 1),
                        ''
                    ) AS first_prompt
             FROM sessions s
@@ -125,6 +125,7 @@ def get_session_messages(session_id: str) -> List[Dict[str, Any]]:
         rows = conn.execute(
             """
             SELECT m.id, m.session_id, m.turn_index, m.role, m.mode, m.prompt,
+                   m.display_prompt, m.input_media_ids_json,
                    m.structured_payload_json, m.task_id, m.media_id, m.created_at,
                    t.status AS task_status, t.progress AS task_progress, t.error_message AS task_error,
                    t.provider AS task_provider, t.model_id AS task_model_id, t.duration_ms AS task_duration_ms
@@ -139,7 +140,52 @@ def get_session_messages(session_id: str) -> List[Dict[str, Any]]:
     results = []
     for r in rows:
         item = dict(r)
-        item["structured_payload"] = json.loads(item.pop("structured_payload_json", "{}") or "{}")
+        structured = json.loads(item.pop("structured_payload_json", "{}") or "{}")
+        raw_input_ids = json.loads(item.pop("input_media_ids_json", "[]") or "[]")
+        item["structured_payload"] = structured
+        # Separate user's raw display input vs actual compiled prompt sent to model
+        item["compiled_prompt"] = item.get("prompt") or ""
+        disp = (item.get("display_prompt") or "").strip()
+        if not disp and item.get("mode") not in ("tvc", "ecommerce"):
+            disp = item["compiled_prompt"]
+        item["display_prompt"] = disp
+
+        # Resolve user-provided input attachments (images/videos)
+        input_media_list: List[Dict[str, Any]] = []
+        seen_in = set()
+        # Collect labeled media IDs if stored as dicts or plain strings
+        entries = list(raw_input_ids)
+        if not entries and isinstance(structured, dict):
+            label_map = [
+                ("product_image_id", "产品主图"),
+                ("spokesperson_image_id", "代言人参考"),
+                ("model_image_id", "模特参考"),
+                ("scene_image_id", "场景参考"),
+                ("composition_ref_id", "构图参考"),
+                ("source_media_id", "源素材"),
+                ("last_frame_media_id", "尾帧参考"),
+            ]
+            for k, lbl in label_map:
+                if structured.get(k):
+                    entries.append({"id": structured[k], "label": lbl})
+        for ent in entries:
+            if isinstance(ent, dict):
+                mid = ent.get("id")
+                lbl = ent.get("label") or "参考素材"
+            else:
+                mid = str(ent)
+                lbl = "参考素材"
+            if not mid or mid in seen_in:
+                continue
+            seen_in.add(mid)
+            rec = media_service.get_media_record(mid)
+            if rec:
+                fmt = media_service.format_media_record(rec)
+                if fmt:
+                    fmt["role_label"] = lbl
+                    input_media_list.append(fmt)
+        item["input_media"] = input_media_list
+
         if item.get("media_id"):
             rec = media_service.get_media_record(item["media_id"])
             item["media"] = media_service.format_media_record(rec)
@@ -155,12 +201,15 @@ def append_session_turn(
     role: str,
     mode: str,
     prompt: str,
+    display_prompt: Optional[str] = None,
+    input_media_ids: Optional[List[Any]] = None,
     structured_payload: Optional[Dict[str, Any]] = None,
     task_id: Optional[str] = None,
     media_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     msg_id = str(uuid.uuid4())
     now = db.utc_now_iso()
+    effective_display = display_prompt if display_prompt is not None else prompt
     with db.db_session() as conn:
         row = conn.execute("SELECT total_turn_count, title FROM sessions WHERE id = ?", (session_id,)).fetchone()
         if not row:
@@ -168,14 +217,24 @@ def append_session_turn(
         next_turn = int(row["total_turn_count"] or 0) + (1 if role == "user" else 0)
         new_title = row["title"]
         if role == "user" and next_turn == 1 and row["title"] in ("新创作会话", "未命名会话", ""):
-            new_title = (prompt.strip()[:26] + ("…" if len(prompt.strip()) > 26 else "")) or "新创作会话"
+            title_src = (effective_display or "").strip()
+            if not title_src and isinstance(structured_payload, dict):
+                title_src = str(
+                    structured_payload.get("product_name")
+                    or structured_payload.get("copy_highlights")
+                    or structured_payload.get("platform_id")
+                    or ""
+                ).strip()
+            if not title_src:
+                title_src = prompt.strip()
+            new_title = (title_src[:26] + ("…" if len(title_src) > 26 else "")) or "新创作会话"
 
         conn.execute(
             """
             INSERT INTO session_messages (
-                id, session_id, turn_index, role, mode, prompt, structured_payload_json,
-                task_id, media_id, summary_included, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                id, session_id, turn_index, role, mode, prompt, display_prompt, input_media_ids_json,
+                structured_payload_json, task_id, media_id, summary_included, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
             """,
             (
                 msg_id,
@@ -184,6 +243,8 @@ def append_session_turn(
                 role,
                 mode,
                 prompt,
+                effective_display,
+                json.dumps(input_media_ids or [], ensure_ascii=False),
                 json.dumps(structured_payload or {}, ensure_ascii=False),
                 task_id,
                 media_id,

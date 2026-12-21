@@ -74,6 +74,9 @@ def _run_schema_migrations(conn: sqlite3.Connection) -> None:
     _ensure_column(conn, "session_messages", "summary_included", "INTEGER NOT NULL DEFAULT 0")
     _ensure_column(conn, "media_assets", "storage_type", "TEXT NOT NULL DEFAULT 'local'")
     _ensure_column(conn, "media_assets", "webdav_path", "TEXT")
+    _ensure_column(conn, "session_messages", "display_prompt", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "session_messages", "input_media_ids_json", "TEXT NOT NULL DEFAULT '[]'")
+    _ensure_column(conn, "provider_accounts", "extra_config_json", "TEXT NOT NULL DEFAULT '{}'")
 
 
 def init_db() -> None:
@@ -100,6 +103,7 @@ def init_db() -> None:
                 credentials_json TEXT NOT NULL DEFAULT '{}',
                 enabled_models_json TEXT NOT NULL DEFAULT '[]',
                 models_catalog_json TEXT NOT NULL DEFAULT '[]',
+                extra_config_json TEXT NOT NULL DEFAULT '{}',
                 is_enabled INTEGER NOT NULL DEFAULT 1,
                 priority INTEGER NOT NULL DEFAULT 100,
                 created_at TEXT NOT NULL,
@@ -172,6 +176,8 @@ def init_db() -> None:
                 role TEXT NOT NULL,
                 mode TEXT NOT NULL,
                 prompt TEXT NOT NULL,
+                display_prompt TEXT NOT NULL DEFAULT '',
+                input_media_ids_json TEXT NOT NULL DEFAULT '[]',
                 structured_payload_json TEXT NOT NULL DEFAULT '{}',
                 task_id TEXT,
                 media_id TEXT,
@@ -307,6 +313,7 @@ def list_provider_accounts(include_secrets: bool = False) -> List[Dict[str, Any]
                 "credentials": creds_out,
                 "enabled_models": json.loads(r["enabled_models_json"] or "[]"),
                 "models_catalog": json.loads(r["models_catalog_json"] or "[]") if "models_catalog_json" in r.keys() else [],
+                "extra_config": json.loads(r["extra_config_json"] or "{}") if "extra_config_json" in r.keys() else {},
                 "is_enabled": bool(r["is_enabled"]),
                 "priority": r["priority"],
                 "created_at": r["created_at"],
@@ -316,19 +323,33 @@ def list_provider_accounts(include_secrets: bool = False) -> List[Dict[str, Any]
     return items
 
 
-def get_provider_account(account_id: str) -> Optional[Dict[str, Any]]:
+def _mask_credentials(creds: Dict[str, Any]) -> Dict[str, Any]:
+    masked: Dict[str, Any] = {}
+    for ck, cv in creds.items():
+        if any(s in ck.lower() for s in ("key", "token", "secret", "password")) and isinstance(cv, str) and len(cv) > 8:
+            masked[ck] = cv[:4] + "****" + cv[-4:]
+        elif any(s in ck.lower() for s in ("key", "token", "secret", "password")) and cv:
+            masked[ck] = "****"
+        else:
+            masked[ck] = cv
+    return masked
+
+
+def get_provider_account(account_id: str, include_secrets: bool = True) -> Optional[Dict[str, Any]]:
     with db_session() as conn:
         r = conn.execute("SELECT * FROM provider_accounts WHERE id = ?", (account_id,)).fetchone()
     if not r:
         return None
+    creds = json.loads(r["credentials_json"] or "{}")
     return {
         "id": r["id"],
         "name": r["name"],
         "provider": r["provider"],
         "variant_id": r["variant_id"],
-        "credentials": json.loads(r["credentials_json"] or "{}"),
+        "credentials": creds if include_secrets else _mask_credentials(creds),
         "enabled_models": json.loads(r["enabled_models_json"] or "[]"),
         "models_catalog": json.loads(r["models_catalog_json"] or "[]") if "models_catalog_json" in r.keys() else [],
+        "extra_config": json.loads(r["extra_config_json"] or "{}") if "extra_config_json" in r.keys() else {},
         "is_enabled": bool(r["is_enabled"]),
         "priority": r["priority"],
         "created_at": r["created_at"],

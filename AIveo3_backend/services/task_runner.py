@@ -24,6 +24,8 @@ def submit_task(
     account_id: str,
     model_id: str,
     prompt: str,
+    display_prompt: Optional[str] = None,
+    input_media_ids: Optional[List[Any]] = None,
     negative_prompt: str = "",
     aspect_ratio: str = "16:9",
     duration_sec: int = 5,
@@ -85,6 +87,8 @@ def submit_task(
         role="user",
         mode=mode,
         prompt=prompt,
+        display_prompt=display_prompt,
+        input_media_ids=input_media_ids,
         structured_payload=structured_input,
         task_id=task_id,
     )
