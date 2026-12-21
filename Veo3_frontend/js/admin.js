@@ -1,4 +1,4 @@
-/* AIVeo3 Admin Console v2.1 — Observability Logs, Dynamic Providers, Global Media Library, WebDAV & Users */
+/* AIVeo3 Admin Console v2.2 — Observability Logs (Legacy v1 Compat), Live API Model Sync, Global Media Library, WebDAV & Users */
 
 (function () {
   const { request, toast, mediaUrlWithAuth } = window.AIVeo3API;
@@ -9,6 +9,18 @@
     accounts: [],
     currentLog: null,
     showRawJson: false,
+    fetchedModels: [],
+    selectedModelIds: new Set(),
+  };
+
+  const CAP_LABELS = {
+    text2video: "文生视频",
+    image2video: "图生视频",
+    video_edit: "视频编辑",
+    text2image: "文生图",
+    image_edit: "图片编辑",
+    tvc: "TVC",
+    ecommerce: "电商图",
   };
 
   function esc(str) {
@@ -149,7 +161,8 @@
   function openLogInspector(lg) {
     state.currentLog = lg;
     state.showRawJson = false;
-    document.getElementById("log-modal-title").textContent = `调用日志详情 · ${(lg.id || "").slice(0, 8)}`;
+    const legacyTag = lg.is_legacy ? " · 旧版 v1 导入" : "";
+    document.getElementById("log-modal-title").textContent = `调用日志详情 · ${(lg.id || "").slice(0, 8)}${legacyTag}`;
     document.getElementById("log-raw-toggle-btn").textContent = "原始 JSON";
     document.getElementById("log-modal-structured").classList.remove("hidden");
     document.getElementById("log-modal-body").classList.add("hidden");
@@ -158,7 +171,7 @@
       <div class="log-strip">
         <div class="log-kv"><div class="log-kv-label">调用时间</div><div class="log-kv-val mono-num">${esc(fmtTime(lg.created_at))}</div></div>
         <div class="log-kv"><div class="log-kv-label">客户端 IP</div><div class="log-kv-val mono-num">${esc(lg.client_ip)}</div></div>
-        <div class="log-kv"><div class="log-kv-label">用户 / 模式</div><div class="log-kv-val">${esc(lg.username || "-")} · ${esc(lg.mode || "-")}</div></div>
+        <div class="log-kv"><div class="log-kv-label">用户 / 模式</div><div class="log-kv-val">${esc(lg.username || "-")} · ${esc(lg.mode || "-")}${lg.is_legacy ? ' <span class="pill-badge pill-warn">旧版 v1</span>' : ""}</div></div>
         <div class="log-kv"><div class="log-kv-label">服务商 / 模型</div><div class="log-kv-val">${esc(lg.provider)} / ${esc(lg.model_id)}</div></div>
         <div class="log-kv"><div class="log-kv-label">延迟 / TTFT</div><div class="log-kv-val mono-num">${lg.latency_ms || 0} ms / ${lg.ttft_ms || 0} ms</div></div>
         <div class="log-kv"><div class="log-kv-label">Tokens / 费用</div><div class="log-kv-val mono-num">${lg.total_tokens || 0} · $${lg.estimated_cost_usd || 0}</div></div>
@@ -195,7 +208,7 @@
   }
 
   /* ================================================================
-     1. Overview & Human-Readable LLM Observability Logs
+     1. Overview & Human-Readable LLM Observability Logs (v1 + v2.2)
      ================================================================ */
   async function renderOverviewTab() {
     const root = document.getElementById("admin-content");
@@ -233,7 +246,7 @@
         <div class="panel-header" style="margin-bottom:14px;">
           <div>
             <h2>模型调用明细日志</h2>
-            <p class="muted-text">完整记录客户端 IP、调用时间、用户、模型、延迟、Token 与结构化返回摘要</p>
+            <p class="muted-text">完整记录客户端 IP、调用时间、用户、模型、延迟、Token 与结构化返回摘要（自动兼容旧版 v1 历史日志）</p>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <input id="log-filter-ip" class="glass-input" style="width:140px;" placeholder="按 IP 筛选" />
@@ -276,10 +289,11 @@
       tbody.innerHTML = "";
       items.forEach((lg) => {
         const tr = document.createElement("tr");
+        const legacyBadge = lg.is_legacy ? ` <span class="pill-badge pill-warn">旧版 v1</span>` : "";
         tr.innerHTML = `
           <td class="mono-num" style="white-space:nowrap;">${esc(fmtTime(lg.created_at))}</td>
           <td class="mono-num">${esc(lg.client_ip)}</td>
-          <td>${esc(lg.username || "-")} <span class="pill-badge">${esc(lg.mode || "-")}</span></td>
+          <td>${esc(lg.username || "-")} <span class="pill-badge">${esc(lg.mode || "-")}</span>${legacyBadge}</td>
           <td>${esc(lg.provider)} / <strong>${esc(lg.model_id)}</strong></td>
           <td>${lg.status === "success" ? `<span class="pill-badge pill-success">HTTP ${lg.http_status}</span>` : `<span class="pill-badge pill-danger">ERR ${lg.http_status}</span>`}</td>
           <td class="mono-num">${lg.latency_ms} ms</td>
@@ -308,7 +322,7 @@
   }
 
   /* ================================================================
-     2. Dynamic Provider & Account Config
+     2. Dynamic Provider & Live API Model Discovery Config
      ================================================================ */
   async function renderProvidersTab() {
     const root = document.getElementById("admin-content");
@@ -318,6 +332,8 @@
     ]);
     state.catalog = catalog;
     state.accounts = accRes.accounts || [];
+    state.fetchedModels = [];
+    state.selectedModelIds = new Set();
 
     const allVariants = [];
     (catalog.providers || []).forEach((p) => {
@@ -326,9 +342,9 @@
 
     root.innerHTML = `
       <div class="glass-card" style="padding:20px;">
-        <h2>添加服务商账号（动态变体适配）</h2>
+        <h2>添加服务商账号（实时拉取接口模型）</h2>
         <p class="muted-text" style="margin-bottom:14px;">
-          接口地址与变体统一维护于 <code>providers.json</code>，选择对应变体后表单自动生成所需认证参数与模型列表。
+          接口地址与变体统一维护于 <code>providers.json</code>；模型列表不再写死，填写凭证后点击「从接口实时获取模型」即可从服务商 API 拉取并勾选启用。前端仅读取后台已保存的模型列表。
         </p>
         <form id="add-account-form" class="form-stack">
           <div class="form-grid-2">
@@ -345,10 +361,26 @@
           </div>
           <div id="variant-meta-banner" class="policy-banner"></div>
           <div id="dynamic-credential-fields" class="form-grid-2"></div>
+
           <div class="field-group">
-            <label>启用该账号下的模型</label>
-            <div id="dynamic-model-checkboxes" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
+            <label>从服务商 API 实时获取可用模型<span class="req-star">*</span></label>
+            <div class="live-models-toolbar">
+              <button type="button" id="fetch-live-models-btn" class="btn-primary btn-sm">↻ 从接口实时获取模型</button>
+              <input id="live-models-search" class="glass-input" style="max-width:220px;" placeholder="筛选已拉取模型 ID..." />
+              <button type="button" id="select-rec-models-btn" class="btn-ghost btn-xs">仅选音视频/图像</button>
+              <button type="button" id="select-all-models-btn" class="btn-ghost btn-xs">全选</button>
+              <button type="button" id="clear-all-models-btn" class="btn-ghost btn-xs">清空</button>
+            </div>
+            <div id="live-models-status" class="muted-text" style="font-size:12px;margin:6px 0;">
+              请先填写上方接口凭证，然后点击「从接口实时获取模型」。
+            </div>
+            <div id="dynamic-model-checkboxes" class="live-models-grid"></div>
+            <div class="live-models-toolbar" style="margin-top:8px;">
+              <input id="custom-model-id-input" class="glass-input" style="max-width:280px;" placeholder="可选：手动补充未列出的模型 ID" />
+              <button type="button" id="add-custom-model-btn" class="btn-ghost btn-sm">+ 添加模型 ID</button>
+            </div>
           </div>
+
           <div><button type="submit" class="btn-primary">保存并启用服务商账号</button></div>
         </form>
       </div>
@@ -366,10 +398,67 @@
       </div>
     `;
 
+    const collectCredentials = () => {
+      const credentials = {};
+      document.querySelectorAll("[data-cred-key]").forEach((el) => {
+        credentials[el.dataset.credKey] = el.value.trim();
+      });
+      return credentials;
+    };
+
+    const renderLiveModelsGrid = () => {
+      const box = document.getElementById("dynamic-model-checkboxes");
+      const kw = (document.getElementById("live-models-search")?.value || "").trim().toLowerCase();
+      const filtered = state.fetchedModels.filter((m) => {
+        if (!kw) return true;
+        return (
+          (m.id || "").toLowerCase().includes(kw) ||
+          (m.name || "").toLowerCase().includes(kw) ||
+          (m.capabilities || []).some((c) => c.toLowerCase().includes(kw))
+        );
+      });
+
+      if (!state.fetchedModels.length) {
+        box.innerHTML = `<div class="muted-text" style="font-size:12px;padding:12px;">尚未拉取模型。点击「从接口实时获取模型」即可从服务商接口动态获取，或在下方手动添加模型 ID。</div>`;
+        return;
+      }
+      if (!filtered.length) {
+        box.innerHTML = `<div class="muted-text" style="font-size:12px;padding:12px;">没有匹配「${esc(kw)}」的模型</div>`;
+        return;
+      }
+      box.innerHTML = "";
+      filtered.forEach((m) => {
+        const checked = state.selectedModelIds.has(m.id);
+        const caps = (m.capabilities || [])
+          .slice(0, 4)
+          .map((c) => `<span class="pill-badge" style="font-size:10px;padding:1px 6px;">${esc(CAP_LABELS[c] || c)}</span>`)
+          .join("");
+        const lbl = document.createElement("label");
+        lbl.className = `live-model-chip ${checked ? "selected" : ""}`;
+        lbl.innerHTML = `
+          <input type="checkbox" class="model-check" value="${esc(m.id)}" ${checked ? "checked" : ""} />
+          <div style="min-width:0;flex:1;">
+            <div class="live-model-id">${esc(m.id)}</div>
+            ${m.name && m.name !== m.id ? `<div class="muted-text" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(m.name)}</div>` : ""}
+            <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">${caps}</div>
+          </div>
+        `;
+        const cb = lbl.querySelector(".model-check");
+        cb.onchange = () => {
+          if (cb.checked) state.selectedModelIds.add(m.id);
+          else state.selectedModelIds.delete(m.id);
+          lbl.classList.toggle("selected", cb.checked);
+        };
+        box.appendChild(lbl);
+      });
+    };
+
     const renderVariantFields = () => {
       const vid = document.getElementById("variant-select").value;
       const v = allVariants.find((x) => x.id === vid);
       if (!v) return;
+      state.fetchedModels = [];
+      state.selectedModelIds = new Set();
       document.getElementById("variant-meta-banner").innerHTML = `
         <div><strong>默认接口地址模板：</strong><code>${esc(v.base_url)}</code></div>
         <div style="margin-top:4px;">${esc(v.description)}</div>
@@ -398,36 +487,98 @@
         })
         .join("");
 
-      document.getElementById("dynamic-model-checkboxes").innerHTML = (v.models || [])
-        .map(
-          (m) => `
-          <label class="glass-subcard checkbox-inline" style="padding:6px 10px;">
-            <input type="checkbox" class="model-check" value="${esc(m.id)}" checked />
-            <span>${esc(m.name)}</span>
-          </label>
-        `
-        )
-        .join("");
+      const statusEl = document.getElementById("live-models-status");
+      if (statusEl) statusEl.textContent = "请先填写上方接口凭证，然后点击「从接口实时获取模型」。";
+      renderLiveModelsGrid();
     };
 
     document.getElementById("variant-select").onchange = renderVariantFields;
     renderVariantFields();
 
+    document.getElementById("fetch-live-models-btn").onclick = async () => {
+      const btn = document.getElementById("fetch-live-models-btn");
+      const statusEl = document.getElementById("live-models-status");
+      const variant_id = document.getElementById("variant-select").value;
+      const credentials = collectCredentials();
+      btn.disabled = true;
+      btn.textContent = "拉取中...";
+      statusEl.textContent = "正在请求服务商 API 实时获取模型列表...";
+      try {
+        const res = await request("/api/admin/providers/fetch-models", {
+          method: "POST",
+          body: JSON.stringify({ variant_id, credentials }),
+        });
+        if (!res.ok) {
+          statusEl.innerHTML = `<span style="color:#fca5a5;">✗ ${esc(res.message || "实时拉取失败")}</span>`;
+          toast(res.message || "拉取模型失败", true);
+        } else {
+          state.fetchedModels = res.models || [];
+          const rec = state.fetchedModels.filter((m) => m.recommended_media);
+          const defaults = rec.length ? rec : state.fetchedModels;
+          state.selectedModelIds = new Set(defaults.map((m) => m.id));
+          statusEl.innerHTML = `<span style="color:#86efac;">✓ ${esc(res.message || `已拉取 ${state.fetchedModels.length} 个模型`)}（${res.latency_ms || 0} ms，已默认勾选 ${state.selectedModelIds.size} 个）</span>`;
+          renderLiveModelsGrid();
+          toast(`成功获取 ${state.fetchedModels.length} 个实时模型`);
+        }
+      } catch (err) {
+        statusEl.innerHTML = `<span style="color:#fca5a5;">✗ ${esc(err.message)}</span>`;
+        toast(err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "↻ 从接口实时获取模型";
+      }
+    };
+
+    document.getElementById("live-models-search").oninput = renderLiveModelsGrid;
+
+    document.getElementById("select-rec-models-btn").onclick = () => {
+      const rec = state.fetchedModels.filter((m) => m.recommended_media);
+      state.selectedModelIds = new Set((rec.length ? rec : state.fetchedModels).map((m) => m.id));
+      renderLiveModelsGrid();
+    };
+    document.getElementById("select-all-models-btn").onclick = () => {
+      state.selectedModelIds = new Set(state.fetchedModels.map((m) => m.id));
+      renderLiveModelsGrid();
+    };
+    document.getElementById("clear-all-models-btn").onclick = () => {
+      state.selectedModelIds = new Set();
+      renderLiveModelsGrid();
+    };
+
+    document.getElementById("add-custom-model-btn").onclick = () => {
+      const input = document.getElementById("custom-model-id-input");
+      const mid = (input.value || "").trim();
+      if (!mid) return;
+      if (!state.fetchedModels.some((m) => m.id === mid)) {
+        state.fetchedModels.unshift({
+          id: mid,
+          name: mid,
+          capabilities: ["text2video", "image2video", "text2image", "image_edit", "tvc", "ecommerce"],
+          recommended_media: true,
+        });
+      }
+      state.selectedModelIds.add(mid);
+      input.value = "";
+      renderLiveModelsGrid();
+    };
+
     document.getElementById("add-account-form").onsubmit = async (e) => {
       e.preventDefault();
       const variant_id = document.getElementById("variant-select").value;
       const name = document.getElementById("account-name-input").value.trim();
-      const credentials = {};
-      document.querySelectorAll("[data-cred-key]").forEach((el) => {
-        credentials[el.dataset.credKey] = el.value.trim();
-      });
-      const enabled_models = Array.from(document.querySelectorAll(".model-check:checked")).map((c) => c.value);
+      const credentials = collectCredentials();
+      const enabled_models = Array.from(state.selectedModelIds);
+      if (!enabled_models.length) {
+        toast("请先点击「从接口实时获取模型」并至少勾选 1 个模型，或手动添加模型 ID", true);
+        return;
+      }
+      const models_catalog = state.fetchedModels.filter((m) => state.selectedModelIds.has(m.id));
       try {
         await request("/api/admin/accounts", {
           method: "POST",
-          body: JSON.stringify({ name, variant_id, credentials, enabled_models, is_enabled: true }),
+          body: JSON.stringify({ name, variant_id, credentials, enabled_models, models_catalog, is_enabled: true }),
         });
-        toast("服务商账号已保存");
+        toast("服务商账号及实时模型列表已保存");
         await renderProvidersTab();
       } catch (err) {
         toast(err.message, true);
@@ -446,12 +597,32 @@
           <td>${esc(acc.provider)} · <code>${esc(acc.variant_id)}</code></td>
           <td>${(acc.enabled_models || []).length} 个模型</td>
           <td>${acc.is_enabled ? `<span class="pill-badge pill-success">已启用</span>` : `<span class="pill-badge pill-warn">已停用</span>`}</td>
-          <td style="display:flex;gap:6px;">
+          <td style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn-ghost btn-xs sync-btn" type="button">↻ 同步模型</button>
             <button class="btn-ghost btn-xs test-btn" type="button">测通</button>
             <button class="btn-ghost btn-xs toggle-btn" type="button">${acc.is_enabled ? "停用" : "启用"}</button>
             <button class="btn-ghost btn-xs btn-danger del-btn" type="button">删除</button>
           </td>
         `;
+        tr.querySelector(".sync-btn").onclick = async (ev) => {
+          const b = ev.currentTarget;
+          b.disabled = true;
+          b.textContent = "同步中...";
+          try {
+            const res = await request(`/api/admin/accounts/${acc.id}/sync-models`, { method: "POST" });
+            if (res.ok) {
+              toast(`✓ 已同步 ${(res.models || []).length} 个模型（启用 ${(res.enabled_models || []).length} 个）`);
+              await renderProvidersTab();
+            } else {
+              toast(`✗ ${res.message || "同步模型失败"}`, true);
+            }
+          } catch (err) {
+            toast(err.message, true);
+          } finally {
+            b.disabled = false;
+            b.textContent = "↻ 同步模型";
+          }
+        };
         tr.querySelector(".test-btn").onclick = async () => {
           toast("正在测试接口连通性...");
           const res = await request(`/api/admin/accounts/${acc.id}/test`, { method: "POST" });

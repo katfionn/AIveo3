@@ -9,12 +9,15 @@
   <meta name="apple-mobile-web-app-title" content="AIVeo3" />
   <meta name="description" content="AIVeo3 Studio 多服务商 AI 视频生成、图像编辑、TVC 制片与全球电商产品图工作台" />
   <title>AIVeo3 Studio · 多模态创作与模型管理平台</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Wix+Madefor+Display:wght@600;700&family=Instrument+Sans:wght@400;500;600&family=Spline+Sans+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/png" href="/assets/logo.png" />
   <link rel="shortcut icon" type="image/png" href="/assets/logo.png" />
   <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png" />
-  <link rel="preload" href="/styles/glass-theme.css?v=2.1.1" as="style" />
-  <link rel="stylesheet" href="/styles/glass-theme.css?v=2.1.1" />
+  <link rel="preload" href="/styles/glass-theme.css?v=2.2.0" as="style" />
+  <link rel="stylesheet" href="/styles/glass-theme.css?v=2.2.0" />
 </head>
 <body>
   <!-- GPU-Composited Volumetric Ray-Traced Ambient Backdrop -->
@@ -139,10 +142,15 @@
         <div class="waterfall-header-actions desktop-only">
           <button id="header-portfolio-btn" class="btn-ghost btn-sm" type="button">❖ 作品集</button>
           <button id="refresh-session-btn" class="btn-ghost btn-sm" type="button">↻ 刷新</button>
+          <div class="split-oval-pill">
+            <button id="header-new-session-btn" class="split-pill-left" type="button" title="开启新的聊天瀑布流">+ 新会话</button>
+            <span class="split-divider"></span>
+            <button id="header-history-btn" class="split-pill-right" type="button" title="历史对话" aria-label="历史对话">历史</button>
+          </div>
         </div>
       </div>
 
-      <!-- Borderless Conversational Waterfall Feed (Oldest -> Newest at Bottom, Infinite Scroll) -->
+      <!-- Borderless Conversational Waterfall Feed (Oldest -> Newest at Bottom) -->
       <section id="timeline-feed" class="waterfall-feed" aria-label="创作对话流"></section>
 
       <!-- Fixed Bottom Morphing Studio Composer -->
@@ -317,7 +325,18 @@
     </main>
   </div>
 
-  <!-- Slide-Over Session Drawer (Desktop History + Mobile Left Drawer) -->
+  <!-- Web Centered History Conversations Modal (Stitch Design: No Close Button, Click Outside / Esc to Close) -->
+  <div id="history-center-modal" class="history-center-backdrop hidden" role="dialog" aria-modal="true" aria-label="历史对话">
+    <div id="history-center-dialog" class="glass-card history-center-dialog">
+      <div class="history-search-wrap">
+        <span class="history-search-icon" aria-hidden="true">⌕</span>
+        <input id="history-modal-search" type="search" class="history-search-input" placeholder="搜索历史对话标题或首条提示词..." autocomplete="off" />
+      </div>
+      <div id="history-modal-list" class="history-modal-list" role="listbox" aria-label="历史对话列表"></div>
+    </div>
+  </div>
+
+  <!-- Mobile Slide-Over Session Drawer -->
   <div id="session-drawer-backdrop" class="drawer-backdrop hidden">
     <aside class="session-drawer glass-card" aria-label="历史会话列表">
       <div class="drawer-header">
@@ -384,10 +403,10 @@
     </div>
   </div>
 
-  <script defer src="/js/raytrace.js?v=2.1.0"></script>
-  <script defer src="/js/api.js?v=2.1.0"></script>
-  <script defer src="/js/studio.js?v=2.1.0"></script>
-  <script defer src="/js/admin.js?v=2.1.1"></script>
-  <script defer src="/js/main.js?v=2.1.1"></script>
+  <script defer src="/js/raytrace.js?v=2.2.0"></script>
+  <script defer src="/js/api.js?v=2.2.0"></script>
+  <script defer src="/js/studio.js?v=2.2.0"></script>
+  <script defer src="/js/admin.js?v=2.2.0"></script>
+  <script defer src="/js/main.js?v=2.2.0"></script>
 </body>
 </html>

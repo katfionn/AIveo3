@@ -91,6 +91,15 @@
     switchView("studio");
   }
 
+  function withViewTransition(updateFn) {
+    const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (document.startViewTransition && !reduced && !document.body.classList.contains("eco-mode")) {
+      document.startViewTransition(updateFn);
+    } else {
+      updateFn();
+    }
+  }
+
   function switchView(view) {
     if (view === "admin" && (!currentUser || currentUser.role !== "admin")) {
       view = "studio";
@@ -100,12 +109,17 @@
     if (window.AIVeo3Studio && window.AIVeo3Studio.closeDrawer) {
       window.AIVeo3Studio.closeDrawer();
     }
+    if (window.AIVeo3Studio && window.AIVeo3Studio.closeHistoryModal) {
+      window.AIVeo3Studio.closeHistoryModal();
+    }
 
-    document.getElementById("studio-view").classList.toggle("hidden", view !== "studio");
-    document.getElementById("portfolio-view").classList.toggle("hidden", view !== "portfolio");
-    document.getElementById("admin-view").classList.toggle("hidden", view !== "admin");
-    document.getElementById("top-bar-brand").classList.remove("hidden");
-    document.getElementById("top-bar-scrolled-title").classList.add("hidden");
+    withViewTransition(() => {
+      document.getElementById("studio-view").classList.toggle("hidden", view !== "studio");
+      document.getElementById("portfolio-view").classList.toggle("hidden", view !== "portfolio");
+      document.getElementById("admin-view").classList.toggle("hidden", view !== "admin");
+      document.getElementById("top-bar-brand").classList.remove("hidden");
+      document.getElementById("top-bar-scrolled-title").classList.add("hidden");
+    });
 
     if (view === "portfolio") {
       window.AIVeo3Studio.loadPortfolio();

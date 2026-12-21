@@ -79,18 +79,38 @@
   }
 
   function bindStaticEvents() {
-    ["top-new-session-btn", "mobile-new-session-btn", "drawer-new-session-btn"].forEach((id) => {
+    ["top-new-session-btn", "header-new-session-btn", "mobile-new-session-btn", "drawer-new-session-btn"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.onclick = async () => {
         closeDrawer();
+        closeHistoryModal();
         if (window.AIVeo3Main) window.AIVeo3Main.switchView("studio");
         await createNewSession();
       };
     });
 
-    ["top-history-btn", "mobile-drawer-btn"].forEach((id) => {
+    // Web (Desktop) -> Stitch Centered History Modal (No Close Button, Click Outside / Esc to Close)
+    ["top-history-btn", "header-history-btn"].forEach((id) => {
       const el = document.getElementById(id);
-      if (el) el.onclick = openDrawer;
+      if (el) el.onclick = openHistoryModal;
+    });
+
+    // Mobile -> Left Slide-Over Session Drawer
+    const mobileDrawerBtn = document.getElementById("mobile-drawer-btn");
+    if (mobileDrawerBtn) mobileDrawerBtn.onclick = openDrawer;
+
+    const histBackdrop = document.getElementById("history-center-modal");
+    if (histBackdrop) {
+      histBackdrop.onclick = (e) => {
+        if (e.target.id === "history-center-modal") closeHistoryModal();
+      };
+    }
+    const histSearch = document.getElementById("history-modal-search");
+    if (histSearch) {
+      histSearch.oninput = () => renderHistoryModalList(histSearch.value);
+    }
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeHistoryModal();
     });
 
     document.getElementById("drawer-close-btn").onclick = closeDrawer;
@@ -145,6 +165,21 @@
 
   function closeDrawer() {
     document.getElementById("session-drawer-backdrop").classList.add("hidden");
+  }
+
+  function openHistoryModal() {
+    const modal = document.getElementById("history-center-modal");
+    if (!modal) return;
+    const searchEl = document.getElementById("history-modal-search");
+    if (searchEl) searchEl.value = "";
+    renderHistoryModalList("");
+    modal.classList.remove("hidden");
+    setTimeout(() => searchEl?.focus(), 40);
+  }
+
+  function closeHistoryModal() {
+    const modal = document.getElementById("history-center-modal");
+    if (modal) modal.classList.add("hidden");
   }
 
   function renderCapabilityGroups() {
@@ -585,6 +620,87 @@
     await loadSessionDetail(res.session.id);
   }
 
+  function formatSessionTime(iso) {
+    if (!iso) return "";
+    return String(iso).replace("T", " ").replace("Z", "").slice(0, 16);
+  }
+
+  function getModeBadgeMeta(mode) {
+    if (mode === "ecommerce") return { icon: "🛍", cls: "mode-commercial" };
+    if (mode === "tvc") return { icon: "📽", cls: "mode-commercial" };
+    if (mode === "text2image" || mode === "image_edit") return { icon: "✨", cls: "mode-image" };
+    return { icon: "🎬", cls: "mode-video" };
+  }
+
+  async function deleteSessionById(sess) {
+    if (!confirm(`确认删除会话「${sess.title}」？`)) return;
+    await request(`/api/sessions/${sess.id}`, { method: "DELETE" });
+    if (state.activeSessionId === sess.id) state.activeSessionId = null;
+    await loadSessions();
+    if (!state.activeSessionId) await createNewSession();
+  }
+
+  function renderHistoryModalList(queryText = "") {
+    const container = document.getElementById("history-modal-list");
+    if (!container) return;
+    const q = String(queryText || "").trim().toLowerCase();
+    const filtered = state.sessions.filter((s) => {
+      if (!q) return true;
+      const hay = `${s.title || ""} ${s.first_prompt || ""} ${s.mode || ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+    container.innerHTML = "";
+    if (!filtered.length) {
+      container.innerHTML = `<div class="history-modal-empty">${q ? "未找到匹配的历史对话" : "暂无历史对话，点击「+ 新会话」开始创作"}</div>`;
+      return;
+    }
+
+    filtered.forEach((s) => {
+      const meta = getModeBadgeMeta(s.mode);
+      const isActive = s.id === state.activeSessionId;
+      const preview = s.first_prompt ? s.first_prompt : `${s.total_turn_count || 0} 轮对话 · 尚未发送提示词`;
+      const item = document.createElement("div");
+      item.className = `history-modal-item${isActive ? " active" : ""}`;
+      item.setAttribute("role", "option");
+      item.setAttribute("tabindex", "0");
+      item.setAttribute("aria-selected", String(isActive));
+      item.innerHTML = `
+        <div class="history-modal-item-top">
+          <div class="history-modal-item-title-wrap">
+            <span class="history-mode-icon ${meta.cls}" aria-hidden="true">${meta.icon}</span>
+            <span class="history-modal-item-title">${esc(s.title)}</span>
+          </div>
+          <div class="history-modal-item-meta">
+            <span class="history-modal-item-time mono-num">${esc(formatSessionTime(s.updated_at || s.created_at))}</span>
+            <button class="btn-ghost btn-xs history-modal-del" type="button" title="删除会话" aria-label="删除会话">✕</button>
+          </div>
+        </div>
+        <p class="history-modal-item-preview">${esc(preview)}</p>
+      `;
+      const openSess = () => {
+        closeHistoryModal();
+        if (window.AIVeo3Main) window.AIVeo3Main.switchView("studio");
+        loadSessionDetail(s.id);
+      };
+      item.onclick = (e) => {
+        if (e.target.closest(".history-modal-del")) return;
+        openSess();
+      };
+      item.onkeydown = (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openSess();
+        }
+      };
+      item.querySelector(".history-modal-del").onclick = async (e) => {
+        e.stopPropagation();
+        await deleteSessionById(s);
+      };
+      container.appendChild(item);
+    });
+  }
+
   function renderSessionList() {
     const list = document.getElementById("session-list");
     list.innerHTML = "";
@@ -606,14 +722,13 @@
       };
       row.querySelector(".del-sess-btn").onclick = async (e) => {
         e.stopPropagation();
-        if (!confirm(`确认删除会话「${s.title}」？`)) return;
-        await request(`/api/sessions/${s.id}`, { method: "DELETE" });
-        if (state.activeSessionId === s.id) state.activeSessionId = null;
-        await loadSessions();
-        if (!state.activeSessionId) await createNewSession();
+        await deleteSessionById(s);
       };
       list.appendChild(row);
     });
+
+    const searchEl = document.getElementById("history-modal-search");
+    renderHistoryModalList(searchEl ? searchEl.value : "");
   }
 
   async function loadSessionDetail(sessionId, scrollToBottom = false) {
@@ -869,5 +984,5 @@
     state.lightboxMedia = null;
   }
 
-  window.AIVeo3Studio = { init, switchMode, loadPortfolio, openLightbox, closeDrawer };
+  window.AIVeo3Studio = { init, switchMode, loadPortfolio, openLightbox, closeDrawer, openHistoryModal, closeHistoryModal };
 })();
