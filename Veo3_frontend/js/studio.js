@@ -19,6 +19,32 @@
     ecommerce: "全球电商产品图：自动匹配平台比例并内置目标市场跨文化合规提示词",
   };
 
+  const MODE_LABELS = {
+    text2video: "文生视频",
+    img2video: "图生视频",
+    video_edit: "视频编辑",
+    text2image: "文生图",
+    image_edit: "图片编辑",
+    tvc: "TVC 广告制片",
+    ecommerce: "全球电商产品图",
+  };
+
+  const STRUCTURED_FIELD_LABELS = {
+    product_name: "产品名称",
+    core_selling_points: "核心卖点",
+    style_tone: "广告风格",
+    aspect_ratio: "画幅比例",
+    camera_rhythm: "镜头节奏",
+    voice_tone: "音色/旁白",
+    usage_scenario: "使用场景",
+    brand_slogan: "品牌 Slogan",
+    platform_id: "目标平台",
+    market_id: "目标市场",
+    visual_style: "视觉风格",
+    copy_highlights: "重点说明",
+    forbidden_elements: "禁用元素",
+  };
+
   const state = {
     capabilities: [],
     presets: null,
@@ -36,6 +62,9 @@
     portfolioCat: "all",
     portfolioSearch: "",
     portfolioDebounce: null,
+    composerExpanded: false,
+    composerIdleTimer: null,
+    composerObserver: null,
   };
 
   function esc(str) {
@@ -69,6 +98,8 @@
     }
 
     bindStaticEvents();
+    initComposerInteractions();
+    initComposerClearanceObserver();
     renderCapabilityGroups();
     await loadSessions();
     if (!state.activeSessionId) {
@@ -182,6 +213,185 @@
     if (modal) modal.classList.add("hidden");
   }
 
+  function isMobileViewport() {
+    return window.matchMedia && window.matchMedia("(max-width: 860px)").matches;
+  }
+
+  function isNearBottom(threshold = 180) {
+    const doc = document.documentElement;
+    return doc.scrollHeight - (window.scrollY + window.innerHeight) <= threshold;
+  }
+
+  function scrollToLatest(behavior = "smooth") {
+    requestAnimationFrame(() => {
+      const targetTop = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      window.scrollTo({ top: targetTop, behavior });
+      updateScrollLatestBtn();
+    });
+  }
+
+  function updateScrollLatestBtn() {
+    const btn = document.getElementById("scroll-latest-btn");
+    const studioView = document.getElementById("studio-view");
+    if (!btn || !studioView || studioView.classList.contains("hidden")) {
+      if (btn) btn.classList.add("hidden");
+      return;
+    }
+    const scrollable = document.documentElement.scrollHeight > window.innerHeight + 120;
+    btn.classList.toggle("hidden", !scrollable || isNearBottom(200));
+  }
+
+  function syncComposerClearance() {
+    const dock = document.getElementById("morph-composer");
+    if (!dock) return;
+    const h = Math.ceil(dock.getBoundingClientRect().height || 88);
+    const clearance = h + 44;
+    document.documentElement.style.setProperty("--composer-clearance", `${clearance}px`);
+  }
+
+  function initComposerClearanceObserver() {
+    const dock = document.getElementById("morph-composer");
+    if (!dock) return;
+    syncComposerClearance();
+    if (window.ResizeObserver) {
+      if (state.composerObserver) state.composerObserver.disconnect();
+      state.composerObserver = new ResizeObserver(() => {
+        const wasNear = isNearBottom(140);
+        syncComposerClearance();
+        if (wasNear && state.messages.length > 0) {
+          scrollToLatest("instant");
+        }
+      });
+      state.composerObserver.observe(dock);
+    }
+    window.addEventListener("resize", syncComposerClearance, { passive: true });
+    window.addEventListener("scroll", updateScrollLatestBtn, { passive: true });
+    const latestBtn = document.getElementById("scroll-latest-btn");
+    if (latestBtn) latestBtn.onclick = () => scrollToLatest("smooth");
+  }
+
+  function resetComposerIdleTimer() {
+    if (state.composerIdleTimer) clearTimeout(state.composerIdleTimer);
+    if (state.composerExpanded && !isMobileViewport()) {
+      state.composerIdleTimer = setTimeout(() => {
+        // Only auto-collapse if user isn't mid-way through structured/uploaded form
+        const hasUploads = Object.keys(state.uploadedAssets || {}).length > 0;
+        if (!hasUploads && state.mode !== "tvc" && state.mode !== "ecommerce") {
+          collapseComposer();
+        }
+      }, 60000);
+    }
+  }
+
+  function expandComposer(focusInput = true) {
+    const dock = document.getElementById("morph-composer");
+    const shell = document.getElementById("composer-shell");
+    const pillRow = document.getElementById("composer-pill-row");
+    const panel = document.getElementById("composer-expanded-panel");
+    const quickInp = document.getElementById("composer-quick-input");
+    if (!shell || !panel || !pillRow) return;
+    state.composerExpanded = true;
+    if (dock) dock.setAttribute("data-expanded", "true");
+    shell.classList.remove("composer-collapsed");
+    shell.classList.add("composer-expanded");
+    pillRow.classList.add("hidden");
+    panel.classList.remove("hidden");
+    const ta = document.querySelector('#studio-form textarea[name="prompt"]');
+    if (quickInp && ta && quickInp.value && !ta.value) {
+      ta.value = quickInp.value;
+    }
+    resetComposerIdleTimer();
+    syncComposerClearance();
+    if (focusInput && ta) {
+      setTimeout(() => ta.focus(), 25);
+    }
+  }
+
+  function collapseComposer() {
+    if (isMobileViewport()) return;
+    if (state.composerIdleTimer) clearTimeout(state.composerIdleTimer);
+    const dock = document.getElementById("morph-composer");
+    const shell = document.getElementById("composer-shell");
+    const pillRow = document.getElementById("composer-pill-row");
+    const panel = document.getElementById("composer-expanded-panel");
+    const quickInp = document.getElementById("composer-quick-input");
+    if (!shell || !panel || !pillRow) return;
+    const ta = document.querySelector('#studio-form textarea[name="prompt"]');
+    if (quickInp && ta) quickInp.value = ta.value;
+    if (window.AIVeo3UI) window.AIVeo3UI.closeAllSelects();
+    state.composerExpanded = false;
+    if (dock) dock.setAttribute("data-expanded", "false");
+    shell.classList.add("composer-collapsed");
+    shell.classList.remove("composer-expanded");
+    panel.classList.add("hidden");
+    pillRow.classList.remove("hidden");
+    syncComposerClearance();
+  }
+
+  function bindExpandedTextareaKeydown() {
+    const ta = document.querySelector('#studio-form textarea[name="prompt"]');
+    if (!ta || ta.dataset.enterBound === "1") return;
+    ta.dataset.enterBound = "1";
+    ta.addEventListener("keydown", (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        document.getElementById("studio-form")?.requestSubmit();
+      }
+    });
+  }
+
+  function initComposerInteractions() {
+    const dock = document.getElementById("morph-composer");
+    const quickInp = document.getElementById("composer-quick-input");
+    const pillBadge = document.getElementById("pill-mode-badge");
+    const pillAttach = document.getElementById("pill-expand-attach-btn");
+    const pillSubmit = document.getElementById("pill-quick-submit-btn");
+    const collapseBtn = document.getElementById("composer-collapse-btn");
+
+    if (quickInp) {
+      quickInp.addEventListener("focus", () => expandComposer(true));
+      quickInp.addEventListener("keydown", (e) => {
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === "Enter") {
+          e.preventDefault();
+          expandComposer(false);
+          const ta = document.querySelector('#studio-form textarea[name="prompt"]');
+          if (ta && quickInp.value.trim()) ta.value = quickInp.value.trim();
+          document.getElementById("studio-form")?.requestSubmit();
+        }
+      });
+    }
+    if (pillBadge) pillBadge.onclick = () => expandComposer(true);
+    if (pillAttach) pillAttach.onclick = () => expandComposer(false);
+    if (pillSubmit) {
+      pillSubmit.onclick = () => {
+        expandComposer(false);
+        const ta = document.querySelector('#studio-form textarea[name="prompt"]');
+        if (ta && quickInp && quickInp.value.trim()) ta.value = quickInp.value.trim();
+        document.getElementById("studio-form")?.requestSubmit();
+      };
+    }
+    if (collapseBtn) collapseBtn.onclick = () => collapseComposer();
+
+    if (dock) {
+      ["input", "keydown", "pointerdown", "focusin"].forEach((evt) => {
+        dock.addEventListener(evt, resetComposerIdleTimer, { passive: true });
+      });
+    }
+
+    document.addEventListener("mousedown", (e) => {
+      if (!state.composerExpanded || isMobileViewport()) return;
+      if (dock && dock.contains(e.target)) return;
+      // Don't collapse when clicking inside modals/drawers
+      if (e.target.closest && e.target.closest(".modal-backdrop, .history-center-backdrop, .drawer-backdrop")) return;
+      const hasUploads = Object.keys(state.uploadedAssets || {}).length > 0;
+      if (!hasUploads && state.mode !== "tvc" && state.mode !== "ecommerce") {
+        collapseComposer();
+      }
+    });
+  }
+
   function renderCapabilityGroups() {
     document.querySelectorAll("#cap-group-tabs .group-pill").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.group === state.group);
@@ -208,9 +418,18 @@
       state.editTargetMedia = null;
     }
     renderCapabilityGroups();
+    const pillLbl = document.getElementById("pill-mode-label");
+    const pillIco = document.getElementById("pill-mode-icon");
+    if (pillLbl) pillLbl.textContent = MODE_LABELS[mode] || mode;
+    if (pillIco) pillIco.textContent = getModeBadgeMeta(mode).icon;
     document.getElementById("composer-mode-hint").textContent = MODE_HINTS[mode] || "";
     await loadModelsForCapability(mode);
     renderModeFormFields();
+    if (window.AIVeo3UI) {
+      window.AIVeo3UI.upgradeSelects(document.getElementById("morph-composer"));
+    }
+    bindExpandedTextareaKeydown();
+    syncComposerClearance();
   }
 
   async function loadModelsForCapability(capability) {
@@ -239,6 +458,7 @@
         sel.appendChild(opt);
       });
     }
+    if (window.AIVeo3UI) window.AIVeo3UI.syncSelect(sel);
   }
 
   function renderUploadField(key, label, required, accept = "image/*", prefilledMedia = null) {
@@ -570,6 +790,13 @@
     try {
       const res = await request("/api/generate", { method: "POST", body: JSON.stringify(payload) });
       toast("任务已提交，正在实时追踪进度");
+      const ta = document.querySelector('#studio-form textarea[name="prompt"]');
+      if (ta) ta.value = "";
+      const qi = document.getElementById("composer-quick-input");
+      if (qi) qi.value = "";
+      if (!isMobileViewport() && state.mode !== "tvc" && state.mode !== "ecommerce") {
+        collapseComposer();
+      }
       await loadSessions();
       await loadSessionDetail(res.session_id, true);
       startTaskPolling(res.task.id, res.session_id);
@@ -588,7 +815,7 @@
         const res = await request(`/api/tasks/${taskId}`);
         const st = res.task.status;
         if (state.activeSessionId === sessionId) {
-          await loadSessionDetail(sessionId);
+          await loadSessionDetail(sessionId, isNearBottom(220));
         }
         if (st === "succeeded" || st === "failed") {
           clearInterval(state.pollTimers[taskId]);
@@ -731,7 +958,7 @@
     renderHistoryModalList(searchEl ? searchEl.value : "");
   }
 
-  async function loadSessionDetail(sessionId, scrollToBottom = false) {
+  async function loadSessionDetail(sessionId, scrollToBottom = true) {
     state.activeSessionId = sessionId;
     const res = await request(`/api/sessions/${sessionId}`);
     state.activeSession = res.session;
@@ -742,10 +969,103 @@
     document.getElementById("active-session-title").textContent = title;
     document.getElementById("scrolled-title-main").textContent = title;
     renderWaterfall();
+    syncComposerClearance();
 
     if (scrollToBottom) {
-      window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+      scrollToLatest("instant");
+    } else {
+      updateScrollLatestBtn();
     }
+  }
+
+  function formatMsgTime(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) {
+      return String(iso).replace("T", " ").replace("Z", "").slice(5, 16);
+    }
+    const now = new Date();
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    const sameDay =
+      d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate();
+    if (sameDay) return `${hh}:${mm}`;
+    const mo = String(d.getMonth() + 1).padStart(2, "0");
+    const da = String(d.getDate()).padStart(2, "0");
+    return `${mo}-${da} ${hh}:${mm}`;
+  }
+
+  function resolvePresetLabel(key, value) {
+    if (!value || !state.presets) return value;
+    if (key === "style_tone") {
+      const f = (state.presets.tvc?.styles || []).find((s) => s.id === value);
+      return f ? f.label : value;
+    }
+    if (key === "camera_rhythm") {
+      const f = (state.presets.tvc?.camera_rhythms || []).find((r) => r.id === value);
+      return f ? f.label : value;
+    }
+    if (key === "platform_id") {
+      const f = (state.presets.ecommerce?.platforms || []).find((p) => p.id === value);
+      return f ? f.name : value;
+    }
+    if (key === "market_id") {
+      const f = (state.presets.ecommerce?.markets || []).find((m) => m.id === value);
+      return f ? m.name : value;
+    }
+    if (key === "visual_style") {
+      const f = (state.presets.ecommerce?.visual_styles || []).find((v) => v.id === value);
+      return f ? f.label : value;
+    }
+    return value;
+  }
+
+  function buildUserInputHtml(msg) {
+    const parts = [];
+    const inputMedia = Array.isArray(msg.input_media) ? msg.input_media : [];
+    if (inputMedia.length) {
+      const thumbs = inputMedia
+        .map((im, idx) => {
+          const src = im.thumb_url || im.file_url;
+          const tag = im.role_label || (im.media_type === "video" ? "源视频" : "参考图");
+          return `
+            <button type="button" class="user-attach-thumb" data-in-idx="${idx}" title="点击预览：${esc(im.filename || tag)}">
+              ${src ? `<img loading="lazy" decoding="async" src="${mediaUrlWithAuth(src)}" alt="${esc(tag)}" />` : ""}
+              <span class="user-attach-tag">${esc(tag)}</span>
+            </button>
+          `;
+        })
+        .join("");
+      parts.push(`<div class="user-input-attachments">${thumbs}</div>`);
+    }
+
+    const sp = msg.structured_payload || {};
+    if (msg.mode === "tvc" || msg.mode === "ecommerce") {
+      const chips = [];
+      Object.entries(STRUCTURED_FIELD_LABELS).forEach(([k, label]) => {
+        const rawVal = sp[k];
+        if (rawVal === undefined || rawVal === null || String(rawVal).trim() === "") return;
+        const pretty = resolvePresetLabel(k, String(rawVal).trim());
+        chips.push(`<span class="user-kv-chip"><strong>${esc(label)}：</strong>${esc(pretty)}</span>`);
+      });
+      if (chips.length) {
+        parts.push(`<div class="user-structured-chips">${chips.join("")}</div>`);
+      }
+      if (msg.display_prompt) {
+        parts.push(`<div class="user-bubble-text" style="margin-top:6px;">${esc(msg.display_prompt)}</div>`);
+      }
+      if (!parts.length) {
+        parts.push(`<div class="user-bubble-text muted-text">（已提交结构化参数）</div>`);
+      }
+    } else {
+      const userText = (msg.display_prompt ?? "").trim() || (msg.prompt || "").trim();
+      if (userText) {
+        parts.push(`<div class="user-bubble-text">${esc(userText)}</div>`);
+      }
+    }
+    return parts.join("");
   }
 
   function renderWaterfall() {
@@ -755,17 +1075,34 @@
       feed.innerHTML = `
         <div class="empty-waterfall">
           <h3 style="margin-bottom:6px;">已开启全新对话瀑布流</h3>
-          <p class="muted-text">在底部选择「视频创作 / 图像创作 / 商业工作流」与可用模型，即可开始创作。</p>
+          <p class="muted-text">点击底部输入框展开「视频创作 / 图像创作 / 商业工作流」与可用模型，即可开始创作。</p>
         </div>
       `;
+      updateScrollLatestBtn();
       return;
     }
 
-    // Conversational waterfall order: oldest -> newest at bottom
-    state.messages.forEach((msg) => {
+    // Strict chronological order: oldest at top -> newest at bottom
+    const ordered = state.messages.slice().sort((a, b) => {
+      const ta = Number(a.turn_index || 0);
+      const tb = Number(b.turn_index || 0);
+      if (ta !== tb) return ta - tb;
+      return String(a.created_at || "").localeCompare(String(b.created_at || ""));
+    });
+
+    ordered.forEach((msg) => {
       const turn = document.createElement("article");
       turn.className = "turn-pair";
       turn.id = `turn-${msg.turn_index}`;
+
+      const modeLabel = MODE_LABELS[msg.mode] || msg.mode || "创作";
+      const sp = msg.structured_payload || {};
+      const metaSpecs = [modeLabel];
+      if (sp._aspect_ratio || sp.aspect_ratio) metaSpecs.push(sp._aspect_ratio || sp.aspect_ratio);
+      if (sp._duration_sec) metaSpecs.push(`${sp._duration_sec}s`);
+      const timeStr = formatMsgTime(msg.created_at);
+      const modelIdText = msg.task_model_id || "";
+      const actualModelPrompt = msg.compiled_prompt || msg.prompt || "";
 
       const st = msg.task_status || "succeeded";
       const statusBadge =
@@ -778,10 +1115,12 @@
       const media = msg.media;
       const storageTag = media
         ? media.storage_type === "webdav"
-          ? `<span class="pill-badge pill-webdav">WebDAV 云端</span>`
+          ? `<span class="pill-badge pill-webdav">WebDAV</span>`
           : `<span class="pill-badge">本地缓存</span>`
         : "";
-      const durText = msg.task_duration_ms ? `<span class="muted-text mono-num">${(msg.task_duration_ms / 1000).toFixed(1)}s</span>` : "";
+      const durText = msg.task_duration_ms
+        ? `<span class="mono-num">耗时 ${(msg.task_duration_ms / 1000).toFixed(1)}s</span>`
+        : "";
 
       let aiBodyHtml = "";
       if (st === "failed") {
@@ -801,12 +1140,12 @@
             <img loading="lazy" decoding="async" src="${mediaUrlWithAuth(media.thumb_url)}" alt="result"
                  onload="this.classList.add('loaded');if(this.previousElementSibling)this.previousElementSibling.style.display='none';" />
             ${media.media_type === "video" ? `<div class="play-overlay">▶</div>` : ""}
+            <button class="media-corner-edit-btn edit-btn" type="button">${media.media_type === "video" ? "✦ 编辑视频" : "✎ 编辑图片"}</button>
           </div>
           <div class="asset-actions">
-            <button class="btn-primary btn-xs edit-btn" type="button">${media.media_type === "video" ? "编辑视频" : "编辑图片"}</button>
             <button class="btn-ghost btn-xs view-btn" type="button">${media.media_type === "video" ? "高清播放" : "高清预览"}</button>
             <a class="btn-ghost btn-xs" href="${mediaUrlWithAuth(media.file_url)}&download=1" download>下载原件</a>
-            <button class="btn-ghost btn-xs copy-btn" type="button">复制提示词</button>
+            <button class="btn-ghost btn-xs copy-btn" type="button" style="margin-left:auto;" title="复制实际发送给模型的完整提示词">复制提示词</button>
           </div>
         `;
       } else {
@@ -815,31 +1154,52 @@
             <div class="shimmer-layer"></div>
             <div class="play-overlay" style="font-size:13px;">正在渲染生成中 (${msg.task_progress || 15}%)...</div>
           </div>
+          <div class="asset-actions">
+            <button class="btn-ghost btn-xs copy-btn" type="button" style="margin-left:auto;" title="复制实际发送给模型的完整提示词">复制提示词</button>
+          </div>
         `;
       }
 
       turn.innerHTML = `
         <div class="user-bubble-wrap">
-          <div class="user-bubble">
-            <div class="user-bubble-meta">
-              <span class="pill-badge">${esc(msg.mode)}</span>
-              ${msg.task_model_id ? `<span class="pill-badge">${esc(msg.task_model_id)}</span>` : ""}
-              <span class="muted-text mono-num">#${msg.turn_index}</span>
+          <div style="max-width:78%;display:flex;flex-direction:column;align-items:flex-end;">
+            <div class="user-bubble-header">
+              ${timeStr ? `<span class="mono-num" style="font-size:11px;color:var(--text-primary);">${esc(timeStr)}</span>` : ""}
+              <span class="pill-badge">${esc(metaSpecs.join(" · "))}</span>
+              <span class="muted-text" style="font-size:11px;">我</span>
             </div>
-            <div class="user-bubble-text">${esc(msg.prompt)}</div>
+            <div class="user-bubble" style="max-width:100%;">
+              ${buildUserInputHtml(msg)}
+            </div>
           </div>
         </div>
         <div class="ai-bubble-wrap">
           <div class="ai-media-card">
-            <div class="asset-tags">
-              ${statusBadge}
-              ${storageTag}
-              ${durText}
+            <div class="ai-card-header">
+              <div class="ai-card-header-left">
+                ${statusBadge}
+                <span class="pill-badge">${esc(modeLabel)}</span>
+                ${modelIdText ? `<span class="model-mono-badge" title="调用模型">${esc(modelIdText)}</span>` : ""}
+                ${storageTag}
+              </div>
+              <div class="ai-card-header-right">
+                ${durText}
+                ${timeStr ? `<span class="mono-num" style="font-size:11px;">${esc(timeStr)}</span>` : ""}
+              </div>
             </div>
             ${aiBodyHtml}
           </div>
         </div>
       `;
+
+      // Bind user attachment thumbnail lightbox previews
+      const inputMedia = Array.isArray(msg.input_media) ? msg.input_media : [];
+      turn.querySelectorAll(".user-attach-thumb").forEach((btn) => {
+        const idx = Number(btn.dataset.inIdx);
+        if (inputMedia[idx]) {
+          btn.onclick = () => openLightbox(inputMedia[idx]);
+        }
+      });
 
       if (media) {
         const openFn = () => openLightbox(media);
@@ -847,8 +1207,12 @@
         if (frame) frame.onclick = openFn;
         const vb = turn.querySelector(".view-btn");
         if (vb) vb.onclick = openFn;
-        const eb = turn.querySelector(".edit-btn");
-        if (eb) eb.onclick = () => openMediaInEditor(media);
+        turn.querySelectorAll(".edit-btn").forEach((eb) => {
+          eb.onclick = (e) => {
+            e.stopPropagation();
+            openMediaInEditor(media);
+          };
+        });
       }
       const rb = turn.querySelector(".retry-btn");
       if (rb) {
@@ -864,7 +1228,7 @@
             account_id,
             model_id,
             session_id: state.activeSessionId,
-            prompt: msg.prompt,
+            prompt: msg.display_prompt || msg.prompt,
             structured: msg.structured_payload || {},
           });
         };
@@ -872,12 +1236,16 @@
       const cb = turn.querySelector(".copy-btn");
       if (cb) {
         cb.onclick = () => {
-          navigator.clipboard?.writeText(msg.prompt || "");
-          toast("提示词已复制");
+          navigator.clipboard?.writeText(actualModelPrompt).catch(() => {});
+          const orig = cb.textContent;
+          cb.textContent = "✓ 已复制";
+          toast("已复制实际发给模型的完整提示词");
+          setTimeout(() => { cb.textContent = orig; }, 1600);
         };
       }
       feed.appendChild(turn);
     });
+    updateScrollLatestBtn();
   }
 
   async function refreshPortfolioCount() {
@@ -943,6 +1311,7 @@
   function openMediaInEditor(media) {
     state.editTargetMedia = media;
     const targetMode = media.media_type === "video" ? "video_edit" : "image_edit";
+    expandComposer(true);
     switchMode(targetMode);
     toast(`已载入${media.media_type === "video" ? "视频" : "图片"}进入编辑工作台`);
   }
