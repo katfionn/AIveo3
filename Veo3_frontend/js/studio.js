@@ -101,11 +101,17 @@
     initComposerInteractions();
     initComposerClearanceObserver();
     renderCapabilityGroups();
-    await loadSessions();
-    if (!state.activeSessionId) {
-      await createNewSession();
+    try {
+      await loadSessions();
+      if (!state.activeSessionId) {
+        await createNewSession();
+      }
+    } catch (e) {
+      toast(e?.message || "加载会话失败", true);
     }
     await switchMode(state.mode);
+    syncComposerClearance();
+    scrollToLatest("instant");
     refreshPortfolioCount();
   }
 
@@ -223,10 +229,22 @@
   }
 
   function scrollToLatest(behavior = "smooth") {
-    requestAnimationFrame(() => {
-      const targetTop = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-      window.scrollTo({ top: targetTop, behavior });
+    const applyScroll = (mode) => {
+      const doc = document.documentElement;
+      const targetTop = Math.max(0, doc.scrollHeight - window.innerHeight);
+      window.scrollTo({ top: targetTop, behavior: mode });
       updateScrollLatestBtn();
+      window.AIVeo3Main?.syncTopBar?.();
+    };
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        applyScroll(behavior);
+        if (behavior === "instant" || behavior === "auto") {
+          setTimeout(() => {
+            if (!isNearBottom(36)) applyScroll("instant");
+          }, 120);
+        }
+      });
     });
   }
 
@@ -839,12 +857,26 @@
   }
 
   async function createNewSession() {
-    const res = await request("/api/sessions", {
-      method: "POST",
-      body: JSON.stringify({ title: "新创作会话", mode: state.mode }),
-    });
-    await loadSessions();
-    await loadSessionDetail(res.session.id);
+    if (state.creatingSession) return;
+    state.creatingSession = true;
+    try {
+      const res = await request("/api/sessions", {
+        method: "POST",
+        body: JSON.stringify({ title: "新创作会话", mode: state.mode }),
+      });
+      const newId = res?.session?.id;
+      if (!newId) {
+        throw new Error("服务端未返回新会话 ID");
+      }
+      state.activeSessionId = newId;
+      await loadSessions();
+      await loadSessionDetail(newId, true);
+      toast("已开启新创作会话");
+    } catch (e) {
+      toast(e?.message || "创建新会话失败，请稍后重试", true);
+    } finally {
+      state.creatingSession = false;
+    }
   }
 
   function formatSessionTime(iso) {
@@ -1013,7 +1045,7 @@
     }
     if (key === "market_id") {
       const f = (state.presets.ecommerce?.markets || []).find((m) => m.id === value);
-      return f ? m.name : value;
+      return f ? f.name : value;
     }
     if (key === "visual_style") {
       const f = (state.presets.ecommerce?.visual_styles || []).find((v) => v.id === value);
@@ -1353,5 +1385,5 @@
     state.lightboxMedia = null;
   }
 
-  window.AIVeo3Studio = { init, switchMode, loadPortfolio, openLightbox, closeDrawer, openHistoryModal, closeHistoryModal };
+  window.AIVeo3Studio = { init, switchMode, loadPortfolio, openLightbox, closeDrawer, openHistoryModal, closeHistoryModal, scrollToLatest };
 })();
