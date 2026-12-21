@@ -1,8 +1,70 @@
-/* Application bootstrap, login state machine, and Studio/Admin view routing */
+/* Application bootstrap, PWA registration/install prompt, morphing top bar, and view routing */
 
 (function () {
   const { request, setToken, toast } = window.AIVeo3API;
   let currentUser = null;
+  let currentView = "studio";
+  let deferredInstallPrompt = null;
+  let scrollRaf = null;
+
+  function registerPWA() {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+    }
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      const btn = document.getElementById("pwa-install-btn");
+      if (btn) btn.classList.remove("hidden");
+      const aospBtn = document.getElementById("aosp-pwa-install-row");
+      if (aospBtn) aospBtn.classList.remove("hidden");
+    });
+    const installBtn = document.getElementById("pwa-install-btn");
+    if (installBtn) {
+      installBtn.onclick = () => triggerPwaInstall();
+    }
+  }
+
+  async function triggerPwaInstall() {
+    if (!deferredInstallPrompt) return;
+    deferredInstallPrompt.prompt();
+    await deferredInstallPrompt.userChoice;
+    deferredInstallPrompt = null;
+    const btn = document.getElementById("pwa-install-btn");
+    if (btn) btn.classList.add("hidden");
+    const aospBtn = document.getElementById("aosp-pwa-install-row");
+    if (aospBtn) aospBtn.classList.add("hidden");
+    closeDropdown();
+  }
+
+  function initMorphingTopBar() {
+    const updateBar = () => {
+      scrollRaf = null;
+      const bar = document.getElementById("top-glass-bar");
+      const brand = document.getElementById("top-bar-brand");
+      const scrolledTitle = document.getElementById("top-bar-scrolled-title");
+      const scrolled = window.scrollY > 56;
+      if (bar) bar.classList.toggle("scrolled", scrolled);
+      if (brand && scrolledTitle && currentView === "studio") {
+        brand.classList.toggle("hidden", scrolled);
+        scrolledTitle.classList.toggle("hidden", !scrolled);
+      }
+    };
+    window.addEventListener(
+      "scroll",
+      () => {
+        if (!scrollRaf) scrollRaf = window.requestAnimationFrame(updateBar);
+      },
+      { passive: true }
+    );
+  }
+
+  function closeDropdown() {
+    const dd = document.getElementById("account-dropdown");
+    const btn = document.getElementById("account-menu-btn");
+    if (dd) dd.classList.add("hidden");
+    if (btn) btn.setAttribute("aria-expanded", "false");
+  }
 
   function showLogin() {
     document.getElementById("login-view").classList.remove("hidden");
@@ -14,38 +76,92 @@
     document.getElementById("login-view").classList.add("hidden");
     document.getElementById("app-shell").classList.remove("hidden");
     document.getElementById("site-title").textContent = siteName || "AIVeo3 Studio";
-    document.getElementById("user-display-name").textContent = user.display_name || user.username;
-    document.getElementById("user-avatar").textContent = (user.username || "U")[0].toUpperCase();
-    document.getElementById("user-role-badge").textContent = user.role === "admin" ? "管理员" : "创作者";
 
-    const adminNavBtn = document.getElementById("nav-admin-btn");
-    if (user.role === "admin") {
-      adminNavBtn.classList.remove("hidden");
-    } else {
-      adminNavBtn.classList.add("hidden");
-    }
+    const displayName = user.display_name || user.username;
+    const roleText = user.role === "admin" ? "管理员" : "创作者";
+    document.getElementById("user-display-name").textContent = displayName;
+    document.getElementById("user-avatar").textContent = (user.username || "U")[0].toUpperCase();
+    document.getElementById("user-role-badge").textContent = roleText;
+    document.getElementById("dd-user-name").textContent = displayName;
+    document.getElementById("dd-user-role").textContent = roleText;
+
+    const isAdmin = user.role === "admin";
+    document.getElementById("nav-admin-btn").classList.toggle("hidden", !isAdmin);
+    document.getElementById("drawer-admin-btn").classList.toggle("hidden", !isAdmin);
     switchView("studio");
   }
 
   function switchView(view) {
-    const isAdmin = view === "admin" && currentUser && currentUser.role === "admin";
-    document.getElementById("studio-view").classList.toggle("hidden", isAdmin);
-    document.getElementById("admin-view").classList.toggle("hidden", !isAdmin);
-    document.getElementById("nav-studio-btn").classList.toggle("active", !isAdmin);
-    document.getElementById("nav-admin-btn").classList.toggle("active", isAdmin);
-
-    if (isAdmin) {
-      window.AIVeo3Admin.switchTab("overview");
+    if (view === "admin" && (!currentUser || currentUser.role !== "admin")) {
+      view = "studio";
     }
+    currentView = view;
+    closeDropdown();
+    if (window.AIVeo3Studio && window.AIVeo3Studio.closeDrawer) {
+      window.AIVeo3Studio.closeDrawer();
+    }
+
+    document.getElementById("studio-view").classList.toggle("hidden", view !== "studio");
+    document.getElementById("portfolio-view").classList.toggle("hidden", view !== "portfolio");
+    document.getElementById("admin-view").classList.toggle("hidden", view !== "admin");
+    document.getElementById("top-bar-brand").classList.remove("hidden");
+    document.getElementById("top-bar-scrolled-title").classList.add("hidden");
+
+    if (view === "portfolio") {
+      window.AIVeo3Studio.loadPortfolio();
+    } else if (view === "admin") {
+      window.AIVeo3Admin.open();
+    }
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
+  function openLogoutModal() {
+    closeDropdown();
+    document.getElementById("logout-modal").classList.remove("hidden");
+  }
+
+  function closeLogoutModal() {
+    document.getElementById("logout-modal").classList.add("hidden");
   }
 
   async function bootstrap() {
+    registerPWA();
+    initMorphingTopBar();
     window.AIVeo3Raytrace.init();
     window.AIVeo3Admin.init();
 
+    // Account dropdown
+    const menuBtn = document.getElementById("account-menu-btn");
+    menuBtn.onclick = (e) => {
+      e.stopPropagation();
+      const dd = document.getElementById("account-dropdown");
+      const open = dd.classList.toggle("hidden");
+      menuBtn.setAttribute("aria-expanded", String(!open));
+    };
+    document.addEventListener("click", (e) => {
+      const wrap = document.getElementById("account-menu-wrap");
+      if (wrap && !wrap.contains(e.target)) closeDropdown();
+    });
+
+    // Navigation bindings
     document.getElementById("nav-studio-btn").onclick = () => switchView("studio");
+    document.getElementById("nav-portfolio-btn").onclick = () => switchView("portfolio");
+    document.getElementById("header-portfolio-btn").onclick = () => switchView("portfolio");
+    document.getElementById("drawer-portfolio-btn").onclick = () => switchView("portfolio");
+    document.getElementById("portfolio-back-btn").onclick = () => switchView("studio");
     document.getElementById("nav-admin-btn").onclick = () => switchView("admin");
-    document.getElementById("logout-btn").onclick = async () => {
+    document.getElementById("drawer-admin-btn").onclick = () => switchView("admin");
+    document.getElementById("admin-back-studio-btn").onclick = () => switchView("studio");
+
+    // Global Logout Confirmation Modal
+    document.getElementById("logout-btn").onclick = openLogoutModal;
+    document.getElementById("logout-cancel-btn").onclick = closeLogoutModal;
+    document.getElementById("logout-cancel-x").onclick = closeLogoutModal;
+    document.getElementById("logout-modal").onclick = (e) => {
+      if (e.target.id === "logout-modal") closeLogoutModal();
+    };
+    document.getElementById("logout-confirm-btn").onclick = async () => {
+      closeLogoutModal();
       try {
         await request("/api/auth/logout", { method: "POST" });
       } catch (_e) {}
@@ -78,7 +194,6 @@
       }
     };
 
-    // Try auto-login if token or cookie exists
     try {
       const me = await request("/api/auth/me");
       showApp(me.user, me.site_name);
@@ -89,6 +204,8 @@
   }
 
   window.AIVeo3Main = {
+    switchView,
+    triggerPwaInstall,
     handleUnauthorized() {
       setToken("");
       showLogin();

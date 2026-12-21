@@ -1,29 +1,56 @@
-/* AIVeo3 Creative Studio — 7 Modes, Dynamic Capability Model Filtering, Sessions, Shimmer Thumbnails & Lightbox */
+/* AIVeo3 Creative Studio v2.1 — Categorized Capabilities, Conversational Waterfall, Portfolio & Mobile Drawer */
 
 (function () {
   const { request, uploadFile, toast, mediaUrlWithAuth } = window.AIVeo3API;
 
+  const CAP_GROUPS = {
+    video: ["text2video", "img2video", "video_edit"],
+    image: ["text2image", "image_edit"],
+    commercial: ["tvc", "ecommerce"],
+  };
+
+  const MODE_HINTS = {
+    text2video: "纯文本描述生成视频，自动筛选支持文生视频的模型",
+    img2video: "上传首帧参考图驱动视频生成",
+    video_edit: "基于历史或上传视频进行续写、首尾帧过渡或重绘",
+    text2image: "文生高清图像，自动匹配支持图像生成的模型",
+    image_edit: "基于已有图片进行局部修改、风格重构与多图融合",
+    tvc: "TVC 广告结构化制片：锁定必填/选填字段，禁止随意裸提示词",
+    ecommerce: "全球电商产品图：自动匹配平台比例并内置目标市场跨文化合规提示词",
+  };
+
   const state = {
     capabilities: [],
     presets: null,
+    group: "video",
     mode: "text2video",
     models: [],
     sessions: [],
     activeSessionId: null,
     activeSession: null,
     messages: [],
-    uploadedAssets: {}, // fieldKey -> media object
+    uploadedAssets: {},
     editTargetMedia: null,
     pollTimers: {},
     lightboxMedia: null,
+    portfolioCat: "all",
+    portfolioSearch: "",
+    portfolioDebounce: null,
   };
 
-  function escapeHtml(str) {
-    return String(str || "")
+  function esc(str) {
+    return String(str ?? "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
+
+  function groupForMode(mode) {
+    for (const [g, list] of Object.entries(CAP_GROUPS)) {
+      if (list.includes(mode)) return g;
+    }
+    return "video";
   }
 
   async function init() {
@@ -34,23 +61,51 @@
     state.capabilities = capRes.capabilities || [];
     state.presets = presetRes;
 
-    renderModeBar();
+    // Support PWA shortcut ?mode=...
+    const urlMode = new URLSearchParams(window.location.search).get("mode");
+    if (urlMode && state.capabilities.some((c) => c.id === urlMode)) {
+      state.mode = urlMode;
+      state.group = groupForMode(urlMode);
+    }
+
     bindStaticEvents();
+    renderCapabilityGroups();
     await loadSessions();
     if (!state.activeSessionId) {
       await createNewSession();
     }
     await switchMode(state.mode);
+    refreshPortfolioCount();
   }
 
   function bindStaticEvents() {
-    document.getElementById("new-session-btn").onclick = createNewSession;
+    ["top-new-session-btn", "mobile-new-session-btn", "drawer-new-session-btn"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.onclick = async () => {
+        closeDrawer();
+        if (window.AIVeo3Main) window.AIVeo3Main.switchView("studio");
+        await createNewSession();
+      };
+    });
+
+    ["top-history-btn", "mobile-drawer-btn"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.onclick = openDrawer;
+    });
+
+    document.getElementById("drawer-close-btn").onclick = closeDrawer;
+    document.getElementById("session-drawer-backdrop").onclick = (e) => {
+      if (e.target.id === "session-drawer-backdrop") closeDrawer();
+    };
+
     document.getElementById("refresh-session-btn").onclick = () => {
       if (state.activeSessionId) loadSessionDetail(state.activeSessionId);
     };
-    document.getElementById("manual-summarize-btn").onclick = triggerManualSummary;
     document.getElementById("studio-form").onsubmit = handleGenerateSubmit;
     document.getElementById("modal-close-btn").onclick = closeLightbox;
+    document.getElementById("media-modal").onclick = (e) => {
+      if (e.target.id === "media-modal") closeLightbox();
+    };
     document.getElementById("modal-edit-btn").onclick = () => {
       if (state.lightboxMedia) {
         const media = state.lightboxMedia;
@@ -58,46 +113,67 @@
         openMediaInEditor(media);
       }
     };
+
+    document.querySelectorAll("#cap-group-tabs .group-pill").forEach((btn) => {
+      btn.onclick = () => {
+        state.group = btn.dataset.group;
+        const firstMode = (CAP_GROUPS[state.group] || ["text2video"])[0];
+        switchMode(firstMode);
+      };
+    });
+
+    // Portfolio filters
+    document.querySelectorAll("#portfolio-cat-tabs .group-pill").forEach((btn) => {
+      btn.onclick = () => {
+        state.portfolioCat = btn.dataset.cat;
+        document.querySelectorAll("#portfolio-cat-tabs .group-pill").forEach((b) =>
+          b.classList.toggle("active", b.dataset.cat === state.portfolioCat)
+        );
+        loadPortfolio();
+      };
+    });
+    document.getElementById("portfolio-search-input").oninput = (e) => {
+      state.portfolioSearch = e.target.value.trim();
+      clearTimeout(state.portfolioDebounce);
+      state.portfolioDebounce = setTimeout(loadPortfolio, 220);
+    };
   }
 
-  function renderModeBar() {
-    const bar = document.getElementById("mode-bar");
-    bar.innerHTML = "";
-    state.capabilities.forEach((cap) => {
+  function openDrawer() {
+    document.getElementById("session-drawer-backdrop").classList.remove("hidden");
+  }
+
+  function closeDrawer() {
+    document.getElementById("session-drawer-backdrop").classList.add("hidden");
+  }
+
+  function renderCapabilityGroups() {
+    document.querySelectorAll("#cap-group-tabs .group-pill").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.group === state.group);
+    });
+    const subWrap = document.getElementById("submode-pills");
+    const allowed = CAP_GROUPS[state.group] || [];
+    subWrap.innerHTML = "";
+    allowed.forEach((modeId) => {
+      const meta = state.capabilities.find((c) => c.id === modeId) || { id: modeId, label: modeId };
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = `mode-tab${cap.id === state.mode ? " active" : ""}`;
-      btn.dataset.mode = cap.id;
-      btn.textContent = cap.label;
-      btn.onclick = () => switchMode(cap.id);
-      bar.appendChild(btn);
+      btn.className = `submode-btn${modeId === state.mode ? " active" : ""}`;
+      btn.textContent = meta.label;
+      btn.onclick = () => switchMode(modeId);
+      subWrap.appendChild(btn);
     });
   }
 
   async function switchMode(mode) {
     state.mode = mode;
+    state.group = groupForMode(mode);
     state.uploadedAssets = {};
     if (mode !== "video_edit" && mode !== "image_edit") {
       state.editTargetMedia = null;
     }
-
-    document.querySelectorAll(".mode-tab").forEach((el) => {
-      el.classList.toggle("active", el.dataset.mode === mode);
-    });
-
-    const capMeta = state.capabilities.find((c) => c.id === mode) || { label: mode };
-    document.getElementById("composer-title").textContent = capMeta.label;
-    const subtitles = {
-      text2video: "纯文本描述生成高质感视频，自动匹配支持文生视频的模型",
-      img2video: "上传参考首帧/尾帧驱动视频生成",
-      video_edit: "基于已生成或上传的视频进行续写、首尾帧插值或指令重绘",
-      text2image: "文生高清图像，自动匹配支持图像生成的模型",
-      image_edit: "基于已生成或上传的图片进行局部修改、风格重构与多图融合",
-      tvc: "专业结构化 TVC 广告工作流：锁定必填/选填字段，禁止随意裸提示词",
-      ecommerce: "全球电商产品图工作台：自动匹配平台尺寸比例并内置目标国家文化合规提示词",
-    };
-    document.getElementById("composer-subtitle").textContent = subtitles[mode] || "";
-
+    renderCapabilityGroups();
+    document.getElementById("composer-mode-hint").textContent = MODE_HINTS[mode] || "";
     await loadModelsForCapability(mode);
     renderModeFormFields();
   }
@@ -110,7 +186,7 @@
     const submitBtn = document.getElementById("studio-submit-btn");
 
     sel.innerHTML = "";
-    if (state.models.length === 0) {
+    if (!state.models.length) {
       warn.classList.remove("hidden");
       submitBtn.disabled = true;
       const opt = document.createElement("option");
@@ -131,25 +207,24 @@
   }
 
   function renderUploadField(key, label, required, accept = "image/*", prefilledMedia = null) {
-    if (prefilledMedia) {
-      state.uploadedAssets[key] = prefilledMedia;
-    }
+    if (prefilledMedia) state.uploadedAssets[key] = prefilledMedia;
     const existing = state.uploadedAssets[key];
     return `
       <div class="field-group">
         <label>${label}${required ? '<span class="req-star">*</span>' : '<span class="opt-tag">(选填)</span>'}</label>
         <label class="upload-drop" data-upload-key="${key}">
           <input type="file" accept="${accept}" class="hidden upload-input" data-upload-key="${key}" />
-          <div class="upload-preview-slot" id="preview-${key}">
+          <div id="preview-${key}">
             ${
               existing
                 ? `<img src="${mediaUrlWithAuth(existing.thumb_url || existing.file_url)}" class="upload-thumb-preview" alt="preview" />`
-                : `<span class="pill-badge">点击上传</span>`
+                : `<span class="pill-badge">上传</span>`
             }
           </div>
-          <div>
-            <div style="font-size:12px;font-weight:500;" id="fname-${key}">${existing ? escapeHtml(existing.filename) : "选择本地文件上传（自动压缩缩略图）"}</div>
-            <div class="muted-text" style="font-size:11px;">支持常见图片/视频/音频格式</div>
+          <div style="min-width:0;">
+            <div style="font-size:12px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" id="fname-${key}">
+              ${existing ? esc(existing.filename) : "选择本地素材（自动生成压缩缩略图）"}
+            </div>
           </div>
         </label>
       </div>
@@ -163,20 +238,18 @@
         if (!file) return;
         const key = inp.dataset.uploadKey;
         const nameEl = document.getElementById(`fname-${key}`);
-        if (nameEl) nameEl.textContent = "上传并处理缩略图中...";
+        if (nameEl) nameEl.textContent = "上传并压缩缩略图中...";
         try {
           const media = await uploadFile(file, state.activeSessionId || "");
           state.uploadedAssets[key] = media;
           const slot = document.getElementById(`preview-${key}`);
           if (slot) {
-            if (media.thumb_url) {
-              slot.innerHTML = `<img src="${mediaUrlWithAuth(media.thumb_url)}" class="upload-thumb-preview" alt="preview" />`;
-            } else {
-              slot.innerHTML = `<span class="pill-badge pill-success">已上传</span>`;
-            }
+            slot.innerHTML = media.thumb_url
+              ? `<img src="${mediaUrlWithAuth(media.thumb_url)}" class="upload-thumb-preview" alt="preview" />`
+              : `<span class="pill-badge pill-success">已上传</span>`;
           }
           if (nameEl) {
-            nameEl.textContent = `${media.filename} (${media.storage_type === "webdav" ? "WebDAV 云端" : "本地"})`;
+            nameEl.textContent = `${media.filename} (${media.storage_type === "webdav" ? "WebDAV" : "本地"})`;
           }
           toast("素材上传成功");
         } catch (err) {
@@ -195,9 +268,7 @@
       const styles = state.presets.tvc.styles;
       const rhythms = state.presets.tvc.camera_rhythms;
       container.innerHTML = `
-        <div class="policy-banner">
-          <strong>TVC 结构化制片模式：</strong>已锁定专业字段编排，系统将根据以下必填与选填要素自动合成电影级分镜指令。
-        </div>
+        <div class="policy-banner"><strong>TVC 专业结构化制片：</strong>锁定必填/选填制片字段，系统自动编排电影级分镜指令。</div>
         <div class="form-grid-2">
           ${renderUploadField("product_image_id", "产品主体图片", true, "image/*")}
           ${renderUploadField("spokesperson_image_id", "代言人 / 模特参考图", false, "image/*")}
@@ -210,13 +281,13 @@
           <div class="field-group">
             <label>广告美学风格<span class="req-star">*</span></label>
             <select name="style_tone" class="glass-select">
-              ${styles.map((s) => `<option value="${s.id}">${escapeHtml(s.label)}</option>`).join("")}
+              ${styles.map((s) => `<option value="${s.id}">${esc(s.label)}</option>`).join("")}
             </select>
           </div>
         </div>
         <div class="field-group">
           <label>核心产品特色与卖点<span class="req-star">*</span></label>
-          <textarea name="core_selling_points" class="glass-textarea" placeholder="例：航天级微晶陶瓷机身、-52dB 主动降噪、48小时超长续航、液态金属反光质感" required></textarea>
+          <textarea name="core_selling_points" class="glass-textarea" placeholder="例：航天级微晶陶瓷机身、-52dB 主动降噪、48小时超长续航" required></textarea>
         </div>
         <div class="form-grid-2">
           <div class="field-group">
@@ -227,26 +298,26 @@
             </select>
           </div>
           <div class="field-group">
-            <label>镜头语言与转场节奏<span class="opt-tag">(选填)</span></label>
+            <label>镜头节奏<span class="opt-tag">(选填)</span></label>
             <select name="camera_rhythm" class="glass-select">
-              ${rhythms.map((r) => `<option value="${r.id}">${escapeHtml(r.label)}</option>`).join("")}
+              ${rhythms.map((r) => `<option value="${r.id}">${esc(r.label)}</option>`).join("")}
             </select>
           </div>
         </div>
         <div class="form-grid-2">
           ${renderUploadField("scene_image_id", "场景 / 背景参考图", false, "image/*")}
           <div class="field-group">
-            <label>音色 / 配音与音效风格<span class="opt-tag">(选填)</span></label>
+            <label>音色 / 旁白风格<span class="opt-tag">(选填)</span></label>
             <input name="voice_tone" class="glass-input" placeholder="例：低沉磁性男声旁白 + 极简电子氛围脉冲" />
           </div>
         </div>
         <div class="form-grid-2">
           <div class="field-group">
-            <label>产品使用场景描述<span class="opt-tag">(选填)</span></label>
-            <input name="usage_scenario" class="glass-input" placeholder="例：雨夜高空落地窗书房，商务人士戴上耳机瞬间喧嚣静音" />
+            <label>产品使用场景<span class="opt-tag">(选填)</span></label>
+            <input name="usage_scenario" class="glass-input" placeholder="例：雨夜高空落地窗书房，戴上耳机瞬间喧嚣静音" />
           </div>
           <div class="field-group">
-            <label>品牌 Slogan / 落版文案<span class="opt-tag">(选填)</span></label>
+            <label>品牌 Slogan<span class="opt-tag">(选填)</span></label>
             <input name="brand_slogan" class="glass-input" placeholder="例：静界之外，听见未来" />
           </div>
         </div>
@@ -267,15 +338,15 @@
         </div>
         <div class="form-grid-2">
           <div class="field-group">
-            <label>目标全球电商平台与比例<span class="req-star">*</span></label>
+            <label>目标电商平台与比例<span class="req-star">*</span></label>
             <select name="platform_id" id="eco-platform-select" class="glass-select">
-              ${platforms.map((p) => `<option value="${p.id}">${escapeHtml(p.name)} (${p.aspect_ratio} · ${p.resolution})</option>`).join("")}
+              ${platforms.map((p) => `<option value="${p.id}">${esc(p.name)} (${p.aspect_ratio} · ${p.resolution})</option>`).join("")}
             </select>
           </div>
           <div class="field-group">
             <label>目标国家 / 跨文化市场<span class="req-star">*</span></label>
             <select name="market_id" id="eco-market-select" class="glass-select">
-              ${markets.map((mk) => `<option value="${mk.id}">${escapeHtml(mk.name)}</option>`).join("")}
+              ${markets.map((mk) => `<option value="${mk.id}">${esc(mk.name)}</option>`).join("")}
             </select>
           </div>
         </div>
@@ -283,31 +354,29 @@
           <div class="field-group">
             <label>视觉拍摄风格<span class="req-star">*</span></label>
             <select name="visual_style" class="glass-select">
-              ${styles.map((v) => `<option value="${v.id}">${escapeHtml(v.label)}</option>`).join("")}
+              ${styles.map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join("")}
             </select>
           </div>
           ${renderUploadField("composition_ref_id", "构图 / 场景参考图", false, "image/*")}
         </div>
         <div class="form-grid-2">
           <div class="field-group">
-            <label>产品材质与重点突出说明<span class="opt-tag">(选填)</span></label>
+            <label>材质与重点突出说明<span class="opt-tag">(选填)</span></label>
             <input name="copy_highlights" class="glass-input" placeholder="例：保留真丝垂坠光泽，突出金属搭扣细节" />
           </div>
           <div class="field-group">
-            <label>自定义禁止出现元素<span class="opt-tag">(选填)</span></label>
-            <input name="forbidden_elements" class="glass-input" placeholder="例：不要出现任何水印、文字标签或多余配饰" />
+            <label>自定义禁止元素<span class="opt-tag">(选填)</span></label>
+            <input name="forbidden_elements" class="glass-input" placeholder="例：不要出现水印、文字标签或多余配饰" />
           </div>
         </div>
       `;
       bindUploadInputs();
       const updatePolicyBanner = () => {
-        const pId = document.getElementById("eco-platform-select").value;
-        const mId = document.getElementById("eco-market-select").value;
-        const plat = platforms.find((x) => x.id === pId);
-        const mkt = markets.find((x) => x.id === mId);
+        const plat = platforms.find((x) => x.id === document.getElementById("eco-platform-select").value);
+        const mkt = markets.find((x) => x.id === document.getElementById("eco-market-select").value);
         document.getElementById("eco-policy-preview").innerHTML = `
-          <div><strong>已自动挂载平台规范 (${escapeHtml(plat.name)})：</strong>比例 ${plat.aspect_ratio} / 建议分辨率 ${plat.resolution}</div>
-          <div style="margin-top:4px;"><strong>已内置跨文化合规提示 (${escapeHtml(mkt.name)})：</strong>${escapeHtml(mkt.policy_summary)}</div>
+          <div><strong>平台规范 (${esc(plat.name)})：</strong>${plat.aspect_ratio} · ${plat.resolution}</div>
+          <div style="margin-top:3px;"><strong>内置跨文化合规 (${esc(mkt.name)})：</strong>${esc(mkt.policy_summary)}</div>
         `;
       };
       document.getElementById("eco-platform-select").onchange = updatePolicyBanner;
@@ -318,27 +387,23 @@
 
     if (m === "video_edit") {
       container.innerHTML = `
-        ${renderUploadField("source_media_id", "待编辑源视频（可从右侧历史作品一键带入或重新上传）", true, "video/*", state.editTargetMedia)}
+        <div class="form-grid-2">
+          ${renderUploadField("source_media_id", "待编辑源视频（可从对话流一键带入）", true, "video/*", state.editTargetMedia)}
+          ${renderUploadField("last_frame_media_id", "目标尾帧参考图 (首尾帧过渡)", false, "image/*")}
+        </div>
         <div class="field-group">
-          <label>视频编辑 / 续写指令<span class="req-star">*</span></label>
-          <textarea name="prompt" class="glass-textarea" placeholder="例：延续当前画面向后推镜头 5 秒，天色渐变为赛博霓虹黄昏，保留主角服装一致" required></textarea>
+          <textarea name="prompt" class="glass-textarea" placeholder="输入视频编辑或续写指令，例如：向后推镜头 5 秒，天色渐变为赛博霓虹黄昏..." required></textarea>
         </div>
         <div class="form-grid-2">
-          ${renderUploadField("last_frame_media_id", "目标尾帧参考图 (首尾帧过渡)", false, "image/*")}
-          <div class="field-group">
-            <label>输出画幅 / 时长</label>
-            <div class="form-grid-2">
-              <select name="aspect_ratio" class="glass-select">
-                <option value="16:9">16:9 横屏</option>
-                <option value="9:16">9:16 竖屏</option>
-              </select>
-              <select name="duration_sec" class="glass-select">
-                <option value="5">5 秒</option>
-                <option value="6">6 秒</option>
-                <option value="8">8 秒</option>
-              </select>
-            </div>
-          </div>
+          <select name="aspect_ratio" class="glass-select">
+            <option value="16:9">16:9 横屏</option>
+            <option value="9:16">9:16 竖屏</option>
+          </select>
+          <select name="duration_sec" class="glass-select">
+            <option value="5">5 秒</option>
+            <option value="6">6 秒</option>
+            <option value="8">8 秒</option>
+          </select>
         </div>
       `;
       bindUploadInputs();
@@ -347,64 +412,50 @@
 
     if (m === "image_edit") {
       container.innerHTML = `
-        ${renderUploadField("source_media_id", "待编辑源图片（可从右侧历史作品一键带入或上传）", true, "image/*", state.editTargetMedia)}
-        <div class="field-group">
-          <label>图片编辑指令<span class="req-star">*</span></label>
-          <textarea name="prompt" class="glass-textarea" placeholder="例：将背景替换为现代极简玻璃幕墙咖啡馆，增加温暖午后逆光，保持人物面部与服饰不变" required></textarea>
-        </div>
         <div class="form-grid-2">
+          ${renderUploadField("source_media_id", "待编辑源图片（可从对话流一键带入）", true, "image/*", state.editTargetMedia)}
           ${renderUploadField("extra_ref_image", "融合参考图 (可选)", false, "image/*")}
-          <div class="field-group">
-            <label>输出比例</label>
-            <select name="aspect_ratio" class="glass-select">
-              <option value="1:1">1:1 方形</option>
-              <option value="3:4">3:4 竖版</option>
-              <option value="4:3">4:3 横版</option>
-              <option value="16:9">16:9 宽屏</option>
-              <option value="9:16">9:16 竖屏</option>
-            </select>
-          </div>
         </div>
+        <div class="field-group">
+          <textarea name="prompt" class="glass-textarea" placeholder="输入图片编辑指令，例如：替换为极简玻璃幕墙咖啡馆背景，保留人物与服饰一致..." required></textarea>
+        </div>
+        <select name="aspect_ratio" class="glass-select">
+          <option value="1:1">1:1 方形</option>
+          <option value="3:4">3:4 竖版</option>
+          <option value="4:3">4:3 横版</option>
+          <option value="16:9">16:9 宽屏</option>
+          <option value="9:16">9:16 竖屏</option>
+        </select>
       `;
       bindUploadInputs();
       return;
     }
 
-    // Default: text2video / img2video / text2image
+    // Standard: text2video / img2video / text2image
     const isVideo = m === "text2video" || m === "img2video";
     container.innerHTML = `
       ${m === "img2video" ? renderUploadField("first_frame", "首帧参考图片", true, "image/*") : ""}
       <div class="field-group">
-        <label>创作提示词 (Prompt)<span class="req-star">*</span></label>
-        <textarea name="prompt" class="glass-textarea" placeholder="描述画面主体、光影、镜头运动、风格与氛围..." required></textarea>
+        <textarea name="prompt" class="glass-textarea" placeholder="描述画面主体、光影、镜头运动与风格氛围..." required></textarea>
       </div>
       <div class="form-grid-2">
-        <div class="field-group">
-          <label>画幅比例</label>
-          <select name="aspect_ratio" class="glass-select">
-            <option value="16:9">16:9 横屏</option>
-            <option value="9:16">9:16 竖屏</option>
-            <option value="1:1">1:1 方形</option>
-            <option value="3:4">3:4 竖图</option>
-            <option value="4:3">4:3 横图</option>
-          </select>
-        </div>
+        <select name="aspect_ratio" class="glass-select">
+          <option value="16:9">16:9 横屏</option>
+          <option value="9:16">9:16 竖屏</option>
+          <option value="1:1">1:1 方形</option>
+          <option value="3:4">3:4 竖图</option>
+          <option value="4:3">4:3 横图</option>
+        </select>
         ${
           isVideo
-            ? `<div class="field-group">
-                <label>视频时长 (秒)</label>
-                <select name="duration_sec" class="glass-select">
-                  <option value="4">4 秒</option>
-                  <option value="5" selected>5 秒</option>
-                  <option value="6">6 秒</option>
-                  <option value="8">8 秒</option>
-                  <option value="10">10 秒</option>
-                </select>
-              </div>`
-            : `<div class="field-group">
-                <label>反向提示词 (可选)</label>
-                <input name="negative_prompt" class="glass-input" placeholder="不希望出现的元素，如模糊、畸形、水印" />
-              </div>`
+            ? `<select name="duration_sec" class="glass-select">
+                 <option value="4">4 秒</option>
+                 <option value="5" selected>5 秒</option>
+                 <option value="6">6 秒</option>
+                 <option value="8">8 秒</option>
+                 <option value="10">10 秒</option>
+               </select>`
+            : `<input name="negative_prompt" class="glass-input" placeholder="反向提示词（可选），如模糊、水印" />`
         }
       </div>
     `;
@@ -419,14 +470,12 @@
       return;
     }
     const [account_id, model_id] = selVal.split("::");
-    const form = e.target;
-    const fd = new FormData(form);
+    const fd = new FormData(e.target);
     const payload = {
       mode: state.mode,
       account_id,
       model_id,
       session_id: state.activeSessionId,
-      use_session_context: document.getElementById("use-context-toggle").checked,
       aspect_ratio: fd.get("aspect_ratio") || "16:9",
       duration_sec: parseInt(fd.get("duration_sec") || "5", 10),
       negative_prompt: fd.get("negative_prompt") || "",
@@ -476,6 +525,10 @@
       payload.reference_media_ids.push(state.uploadedAssets.first_frame.id);
     }
 
+    await submitPayload(payload);
+  }
+
+  async function submitPayload(payload) {
     const btn = document.getElementById("studio-submit-btn");
     btn.disabled = true;
     btn.textContent = "提交中...";
@@ -483,13 +536,13 @@
       const res = await request("/api/generate", { method: "POST", body: JSON.stringify(payload) });
       toast("任务已提交，正在实时追踪进度");
       await loadSessions();
-      await loadSessionDetail(res.session_id);
+      await loadSessionDetail(res.session_id, true);
       startTaskPolling(res.task.id, res.session_id);
     } catch (err) {
       toast(err.message, true);
     } finally {
       btn.disabled = state.models.length === 0;
-      btn.textContent = "开始生成";
+      btn.textContent = "↑ 开始生成";
     }
   }
 
@@ -506,6 +559,7 @@
           clearInterval(state.pollTimers[taskId]);
           delete state.pollTimers[taskId];
           toast(st === "succeeded" ? "作品生成完成！" : `任务失败: ${res.task.error_message || "未知错误"}`, st === "failed");
+          if (st === "succeeded") refreshPortfolioCount();
         }
       } catch (_err) {
         clearInterval(state.pollTimers[taskId]);
@@ -539,13 +593,15 @@
       row.className = `session-item${s.id === state.activeSessionId ? " active" : ""}`;
       row.innerHTML = `
         <div style="min-width:0;">
-          <div class="session-item-title">${escapeHtml(s.title)}</div>
-          <div class="session-item-sub">${s.total_turn_count || 0} 轮 · ${escapeHtml(s.mode)}</div>
+          <div class="session-item-title">${esc(s.title)}</div>
+          <div class="session-item-sub">${s.total_turn_count || 0} 轮 · ${esc(s.mode)}</div>
         </div>
-        <button class="btn-ghost btn-xs del-sess-btn" title="删除会话">✕</button>
+        <button class="btn-ghost btn-xs del-sess-btn" type="button" title="删除会话">✕</button>
       `;
       row.onclick = (e) => {
         if (e.target.classList.contains("del-sess-btn")) return;
+        closeDrawer();
+        if (window.AIVeo3Main) window.AIVeo3Main.switchView("studio");
         loadSessionDetail(s.id);
       };
       row.querySelector(".del-sess-btn").onclick = async (e) => {
@@ -560,47 +616,41 @@
     });
   }
 
-  async function loadSessionDetail(sessionId) {
+  async function loadSessionDetail(sessionId, scrollToBottom = false) {
     state.activeSessionId = sessionId;
     const res = await request(`/api/sessions/${sessionId}`);
     state.activeSession = res.session;
     state.messages = res.messages || [];
 
     renderSessionList();
-    document.getElementById("active-session-title").textContent = res.session.title || "当前会话作品流";
-    document.getElementById("session-turn-badge").textContent = `${res.session.total_turn_count || 0} 轮`;
-    document.getElementById("session-summary-preview").textContent =
-      res.session.context_summary || "当前会话暂无压缩摘要，未总结轮次达到后台阈值（≤10轮）将自动总结。";
+    const title = res.session.title || "新创作会话";
+    document.getElementById("active-session-title").textContent = title;
+    document.getElementById("scrolled-title-main").textContent = title;
+    renderWaterfall();
 
-    renderTimeline();
-  }
-
-  async function triggerManualSummary() {
-    if (!state.activeSessionId) return;
-    try {
-      const res = await request(`/api/sessions/${state.activeSessionId}/summarize`, { method: "POST" });
-      if (res.summarized) {
-        toast(`已压缩总结 ${res.summarized_turns} 轮上下文`);
-        await loadSessionDetail(state.activeSessionId);
-      } else {
-        toast(`暂无需总结 (${res.reason || "无新增轮次"})`);
-      }
-    } catch (err) {
-      toast(err.message, true);
+    if (scrollToBottom) {
+      window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
     }
   }
 
-  function renderTimeline() {
+  function renderWaterfall() {
     const feed = document.getElementById("timeline-feed");
     feed.innerHTML = "";
     if (!state.messages.length) {
-      feed.innerHTML = `<div class="muted-text" style="padding:28px;text-align:center;">当前会话还没有作品，在左侧选择模式与模型即可开始创作。</div>`;
+      feed.innerHTML = `
+        <div class="empty-waterfall">
+          <h3 style="margin-bottom:6px;">已开启全新对话瀑布流</h3>
+          <p class="muted-text">在底部选择「视频创作 / 图像创作 / 商业工作流」与可用模型，即可开始创作。</p>
+        </div>
+      `;
       return;
     }
 
-    [...state.messages].reverse().forEach((msg) => {
-      const card = document.createElement("div");
-      card.className = "asset-card";
+    // Conversational waterfall order: oldest -> newest at bottom
+    state.messages.forEach((msg) => {
+      const turn = document.createElement("article");
+      turn.className = "turn-pair";
+      turn.id = `turn-${msg.turn_index}`;
 
       const st = msg.task_status || "succeeded";
       const statusBadge =
@@ -611,62 +661,167 @@
           : `<span class="pill-badge pill-warn">生成中 ${msg.task_progress || 10}%</span>`;
 
       const media = msg.media;
-      let thumbHtml = `<div class="thumb-box"><div class="shimmer-layer"></div></div>`;
-      if (media && media.thumb_url) {
-        thumbHtml = `
-          <div class="thumb-box" data-preview="1">
-            <div class="shimmer-layer"></div>
-            <img loading="lazy" src="${mediaUrlWithAuth(media.thumb_url)}" alt="thumb" onload="this.classList.add('loaded');this.previousElementSibling.style.display='none';" />
-            ${media.media_type === "video" ? `<div class="play-overlay">▶</div>` : ""}
-          </div>
-        `;
-      } else if (st === "failed") {
-        thumbHtml = `<div class="thumb-box" style="display:grid;place-items:center;color:#fca5a5;font-size:12px;">生成失败</div>`;
-      }
-
       const storageTag = media
         ? media.storage_type === "webdav"
           ? `<span class="pill-badge pill-webdav">WebDAV 云端</span>`
           : `<span class="pill-badge">本地缓存</span>`
         : "";
-      const durText = msg.task_duration_ms ? `${(msg.task_duration_ms / 1000).toFixed(1)}s` : "";
+      const durText = msg.task_duration_ms ? `<span class="muted-text mono-num">${(msg.task_duration_ms / 1000).toFixed(1)}s</span>` : "";
 
-      card.innerHTML = `
-        ${thumbHtml}
-        <div class="asset-info">
-          <div class="asset-tags">
-            ${statusBadge}
-            <span class="pill-badge">${escapeHtml(msg.mode)}</span>
-            ${msg.task_model_id ? `<span class="pill-badge">${escapeHtml(msg.task_model_id)}</span>` : ""}
-            ${storageTag}
-            ${durText ? `<span class="muted-text">${durText}</span>` : ""}
+      let aiBodyHtml = "";
+      if (st === "failed") {
+        aiBodyHtml = `
+          <div class="error-recovery-box">
+            <strong>生成失败：</strong>${esc(msg.task_error || "上游服务商返回异常")}
           </div>
-          <div class="asset-prompt" title="${escapeHtml(msg.prompt)}">${escapeHtml(msg.prompt)}</div>
-          ${msg.task_error ? `<div style="color:#fca5a5;font-size:11px;">${escapeHtml(msg.task_error)}</div>` : ""}
           <div class="asset-actions">
-            ${
-              media
-                ? `<button class="btn-ghost btn-xs view-btn">${media.media_type === "video" ? "播放原视频" : "查看高清原图"}</button>
-                   <button class="btn-primary btn-xs edit-btn">${media.media_type === "video" ? "编辑视频" : "编辑图片"}</button>`
-                : ""
-            }
-            <button class="btn-ghost btn-xs copy-btn">复制提示词</button>
+            <button class="btn-primary btn-xs retry-btn" type="button">↻ 立即重试</button>
+            <button class="btn-ghost btn-xs copy-btn" type="button">复制提示词</button>
+          </div>
+        `;
+      } else if (media && media.thumb_url) {
+        aiBodyHtml = `
+          <div class="ai-media-frame" data-preview="1">
+            <div class="shimmer-layer"></div>
+            <img loading="lazy" decoding="async" src="${mediaUrlWithAuth(media.thumb_url)}" alt="result"
+                 onload="this.classList.add('loaded');if(this.previousElementSibling)this.previousElementSibling.style.display='none';" />
+            ${media.media_type === "video" ? `<div class="play-overlay">▶</div>` : ""}
+          </div>
+          <div class="asset-actions">
+            <button class="btn-primary btn-xs edit-btn" type="button">${media.media_type === "video" ? "编辑视频" : "编辑图片"}</button>
+            <button class="btn-ghost btn-xs view-btn" type="button">${media.media_type === "video" ? "高清播放" : "高清预览"}</button>
+            <a class="btn-ghost btn-xs" href="${mediaUrlWithAuth(media.file_url)}&download=1" download>下载原件</a>
+            <button class="btn-ghost btn-xs copy-btn" type="button">复制提示词</button>
+          </div>
+        `;
+      } else {
+        aiBodyHtml = `
+          <div class="ai-media-frame">
+            <div class="shimmer-layer"></div>
+            <div class="play-overlay" style="font-size:13px;">正在渲染生成中 (${msg.task_progress || 15}%)...</div>
+          </div>
+        `;
+      }
+
+      turn.innerHTML = `
+        <div class="user-bubble-wrap">
+          <div class="user-bubble">
+            <div class="user-bubble-meta">
+              <span class="pill-badge">${esc(msg.mode)}</span>
+              ${msg.task_model_id ? `<span class="pill-badge">${esc(msg.task_model_id)}</span>` : ""}
+              <span class="muted-text mono-num">#${msg.turn_index}</span>
+            </div>
+            <div class="user-bubble-text">${esc(msg.prompt)}</div>
+          </div>
+        </div>
+        <div class="ai-bubble-wrap">
+          <div class="ai-media-card">
+            <div class="asset-tags">
+              ${statusBadge}
+              ${storageTag}
+              ${durText}
+            </div>
+            ${aiBodyHtml}
           </div>
         </div>
       `;
 
       if (media) {
-        const openFn = () => openLightbox(media, msg);
-        const tb = card.querySelector("[data-preview='1']");
-        if (tb) tb.onclick = openFn;
-        card.querySelector(".view-btn").onclick = openFn;
-        card.querySelector(".edit-btn").onclick = () => openMediaInEditor(media);
+        const openFn = () => openLightbox(media);
+        const frame = turn.querySelector("[data-preview='1']");
+        if (frame) frame.onclick = openFn;
+        const vb = turn.querySelector(".view-btn");
+        if (vb) vb.onclick = openFn;
+        const eb = turn.querySelector(".edit-btn");
+        if (eb) eb.onclick = () => openMediaInEditor(media);
       }
-      card.querySelector(".copy-btn").onclick = () => {
-        navigator.clipboard?.writeText(msg.prompt || "");
-        toast("提示词已复制");
+      const rb = turn.querySelector(".retry-btn");
+      if (rb) {
+        rb.onclick = () => {
+          const selVal = document.getElementById("model-select").value;
+          if (!selVal || !selVal.includes("::")) {
+            toast("请先在底部选择可用模型后重试", true);
+            return;
+          }
+          const [account_id, model_id] = selVal.split("::");
+          submitPayload({
+            mode: msg.mode || state.mode,
+            account_id,
+            model_id,
+            session_id: state.activeSessionId,
+            prompt: msg.prompt,
+            structured: msg.structured_payload || {},
+          });
+        };
+      }
+      const cb = turn.querySelector(".copy-btn");
+      if (cb) {
+        cb.onclick = () => {
+          navigator.clipboard?.writeText(msg.prompt || "");
+          toast("提示词已复制");
+        };
+      }
+      feed.appendChild(turn);
+    });
+  }
+
+  async function refreshPortfolioCount() {
+    try {
+      const res = await request("/api/studio/portfolio?limit=1");
+      const badge = document.getElementById("portfolio-count-badge");
+      if (badge) badge.textContent = String(res.total || 0);
+    } catch (_e) {}
+  }
+
+  async function loadPortfolio() {
+    const grid = document.getElementById("portfolio-grid");
+    grid.innerHTML = `<div class="muted-text" style="padding:24px;">加载作品集中...</div>`;
+    const q = new URLSearchParams({ category: state.portfolioCat, limit: "80" });
+    if (state.portfolioSearch) q.set("q", state.portfolioSearch);
+    const res = await request(`/api/studio/portfolio?${q.toString()}`);
+    const items = res.items || [];
+    const badge = document.getElementById("portfolio-count-badge");
+    if (badge) badge.textContent = String(items.length);
+
+    if (!items.length) {
+      grid.innerHTML = `<div class="empty-waterfall" style="grid-column:1/-1;"><p class="muted-text">暂无匹配的作品</p></div>`;
+      return;
+    }
+
+    grid.innerHTML = "";
+    items.forEach((item) => {
+      const card = document.createElement("div");
+      card.className = "glass-card portfolio-card";
+      const m = item.media;
+      card.innerHTML = `
+        <div class="portfolio-thumb">
+          <div class="shimmer-layer"></div>
+          <img loading="lazy" decoding="async" src="${mediaUrlWithAuth(m.thumb_url || m.file_url)}" alt="work"
+               onload="this.classList.add('loaded');if(this.previousElementSibling)this.previousElementSibling.style.display='none';" />
+          ${m.media_type === "video" ? `<div class="play-overlay" style="font-size:22px;">▶</div>` : ""}
+        </div>
+        <div class="asset-tags">
+          <span class="pill-badge">${esc(item.mode)}</span>
+          ${m.storage_type === "webdav" ? `<span class="pill-badge pill-webdav">WebDAV</span>` : ""}
+        </div>
+        <div class="portfolio-prompt" title="${esc(item.prompt)}">${esc(item.prompt)}</div>
+        <div class="asset-actions">
+          <button class="btn-ghost btn-xs pf-jump-btn" type="button">跳转原会话</button>
+          <button class="btn-primary btn-xs pf-edit-btn" type="button">编辑</button>
+        </div>
+      `;
+      card.querySelector(".portfolio-thumb").onclick = () => openLightbox(m);
+      card.querySelector(".pf-edit-btn").onclick = () => {
+        if (window.AIVeo3Main) window.AIVeo3Main.switchView("studio");
+        openMediaInEditor(m);
       };
-      feed.appendChild(card);
+      card.querySelector(".pf-jump-btn").onclick = async () => {
+        if (window.AIVeo3Main) window.AIVeo3Main.switchView("studio");
+        await loadSessionDetail(item.session_id);
+        const target = document.getElementById(`turn-${item.turn_index}`);
+        if (target) target.scrollIntoView({ behavior: "smooth", block: "center" });
+      };
+      grid.appendChild(card);
     });
   }
 
@@ -677,7 +832,7 @@
     toast(`已载入${media.media_type === "video" ? "视频" : "图片"}进入编辑工作台`);
   }
 
-  function openLightbox(media, msg) {
+  function openLightbox(media) {
     state.lightboxMedia = media;
     const modal = document.getElementById("media-modal");
     const body = document.getElementById("modal-media-body");
@@ -685,7 +840,7 @@
     document.getElementById("modal-media-title").textContent =
       media.media_type === "video" ? "高清视频播放" : "高清原图预览";
     document.getElementById("modal-media-meta").textContent =
-      `${media.storage_type === "webdav" ? "WebDAV 按需回源拉取 · " : "本地存储 · "}${(media.size_bytes / 1024 / 1024).toFixed(2)} MB`;
+      `${media.storage_type === "webdav" ? "WebDAV 按需回源 · " : "本地存储 · "}${(media.size_bytes / 1024 / 1024).toFixed(2)} MB`;
     document.getElementById("modal-download-btn").href = `${url}${url.includes("?") ? "&" : "?"}download=1`;
     document.getElementById("modal-edit-btn").textContent =
       media.media_type === "video" ? "进入视频编辑" : "进入图片编辑";
@@ -695,6 +850,7 @@
       const video = document.createElement("video");
       video.controls = true;
       video.autoplay = true;
+      video.playsInline = true;
       video.src = url;
       video.onloadeddata = () => document.getElementById("modal-shimmer")?.remove();
       body.appendChild(video);
@@ -713,5 +869,5 @@
     state.lightboxMedia = null;
   }
 
-  window.AIVeo3Studio = { init, switchMode };
+  window.AIVeo3Studio = { init, switchMode, loadPortfolio, openLightbox, closeDrawer };
 })();
