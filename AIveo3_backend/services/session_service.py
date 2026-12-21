@@ -1,6 +1,7 @@
-"""Multi-session history management, context injection, and <=10-turn automatic OpenAI-compatible summarization."""
+"""Multi-session history management, silent context injection, and env-configured <=10-turn summarization."""
 
 import json
+import os
 import time
 import uuid
 from typing import Any, Dict, List, Optional
@@ -9,6 +10,53 @@ import requests
 
 import db
 from services import media_service, telemetry
+
+DEFAULT_SUMMARY_PROMPT = (
+    "你是一个专业的多模态创作上下文总结助手。请将用户的多轮视频/图像创作需求压缩为简洁的中文摘要"
+    "（保留主体特征、风格基调、品牌/产品卖点与已确认的修改约束），不超过 300 字。"
+)
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def get_context_summary_env_config() -> Dict[str, Any]:
+    """Read all context memory & summarization configuration strictly from deployment environment variables."""
+    try:
+        max_turns = int(os.getenv("CONTEXT_SUMMARY_MAX_TURNS", "10"))
+    except ValueError:
+        max_turns = 10
+    max_turns = max(2, min(10, max_turns))
+
+    return {
+        "memory_enabled": _env_bool("CONTEXT_MEMORY_ENABLED", True),
+        "enabled": _env_bool("CONTEXT_SUMMARY_ENABLED", False),
+        "base_url": os.getenv("CONTEXT_SUMMARY_BASE_URL", "https://api.openai.com/v1").strip(),
+        "api_key": os.getenv("CONTEXT_SUMMARY_API_KEY", "").strip(),
+        "model": os.getenv("CONTEXT_SUMMARY_MODEL", "gpt-4o-mini").strip(),
+        "max_turns_before_summary": max_turns,
+        "system_prompt": os.getenv("CONTEXT_SUMMARY_SYSTEM_PROMPT", DEFAULT_SUMMARY_PROMPT).strip()
+        or DEFAULT_SUMMARY_PROMPT,
+    }
+
+
+def sanitize_session_for_ui(sess: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Strip internal context-summary fields so context/summarization state is never exposed in UI payloads."""
+    if not sess:
+        return None
+    return {
+        "id": sess["id"],
+        "user_id": sess["user_id"],
+        "title": sess["title"],
+        "mode": sess["mode"],
+        "total_turn_count": sess.get("total_turn_count", 0),
+        "created_at": sess["created_at"],
+        "updated_at": sess["updated_at"],
+    }
 
 
 def create_session(user_id: str, title: str = "新创作会话", mode: str = "text2video") -> Dict[str, Any]:
@@ -66,7 +114,9 @@ def get_session_messages(session_id: str) -> List[Dict[str, Any]]:
     with db.db_session() as conn:
         rows = conn.execute(
             """
-            SELECT m.*, t.status AS task_status, t.progress AS task_progress, t.error_message AS task_error,
+            SELECT m.id, m.session_id, m.turn_index, m.role, m.mode, m.prompt,
+                   m.structured_payload_json, m.task_id, m.media_id, m.created_at,
+                   t.status AS task_status, t.progress AS task_progress, t.error_message AS task_error,
                    t.provider AS task_provider, t.model_id AS task_model_id, t.duration_ms AS task_duration_ms
             FROM session_messages m
             LEFT JOIN generation_tasks t ON m.task_id = t.id
@@ -143,7 +193,11 @@ def attach_media_to_task_message(task_id: str, media_id: str) -> None:
 
 
 def build_context_prompt(session_id: str, current_prompt: str, recent_window: int = 4) -> str:
-    """Inject session summary + recent unsummarized turns into the current generation prompt for continuity."""
+    """Silently inject session summary + recent unsummarized turns when CONTEXT_MEMORY_ENABLED is true."""
+    cfg = get_context_summary_env_config()
+    if not cfg["memory_enabled"]:
+        return current_prompt
+
     sess = get_session(session_id)
     if not sess:
         return current_prompt
@@ -180,10 +234,12 @@ def maybe_summarize_session(
     user_id: Optional[str] = None,
     username: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Summarize unsummarized session turns when count reaches <= max_turns_before_summary (default 10)."""
-    cfg = db.get_setting("summarizer")
-    max_turns = max(2, min(10, int(cfg.get("max_turns_before_summary", 10))))
+    """Silently summarize unsummarized session turns when count reaches <= CONTEXT_SUMMARY_MAX_TURNS."""
+    cfg = get_context_summary_env_config()
+    if not cfg["memory_enabled"]:
+        return {"summarized": False, "reason": "memory_disabled"}
 
+    max_turns = cfg["max_turns_before_summary"]
     sess = get_session(session_id)
     if not sess:
         return {"summarized": False, "reason": "session_not_found"}
@@ -212,11 +268,11 @@ def maybe_summarize_session(
     existing_summary = (sess.get("context_summary") or "").strip()
     transcript = "\n".join(f"Turn {r['turn_index']} [{r['mode']}]: {r['prompt']}" for r in unsummarized)
 
-    if cfg.get("enabled") and cfg.get("base_url") and cfg.get("api_key") and cfg.get("model"):
+    if cfg["enabled"] and cfg["base_url"] and cfg["api_key"] and cfg["model"]:
         base_url = cfg["base_url"].rstrip("/")
         url = f"{base_url}/chat/completions" if not base_url.endswith("/chat/completions") else base_url
         headers = {
-            "Authorization": f"Bearer {cfg['api_key'].strip()}",
+            "Authorization": f"Bearer {cfg['api_key']}",
             "Content-Type": "application/json",
         }
         user_content = (
@@ -225,9 +281,9 @@ def maybe_summarize_session(
             "请合并生成最新上下文摘要（不超过 300 字），便于后续视频/图像生成保持一致性。"
         )
         payload = {
-            "model": cfg["model"].strip(),
+            "model": cfg["model"],
             "messages": [
-                {"role": "system", "content": cfg.get("system_prompt") or "请总结多轮创作上下文。"},
+                {"role": "system", "content": cfg["system_prompt"]},
                 {"role": "user", "content": user_content},
             ],
             "temperature": 0.3,
@@ -251,8 +307,8 @@ def maybe_summarize_session(
                 session_id=session_id,
                 mode="session_summary",
                 provider="summarizer_openai_compat",
-                variant_id="summarizer",
-                account_name="会话总结模型",
+                variant_id="env_summarizer",
+                account_name="环境配置总结模型",
                 model_id=cfg["model"],
                 endpoint_url=url,
                 request_summary=f"Summarize {len(unsummarized)} turns for session {session_id[:8]}",
@@ -275,8 +331,8 @@ def maybe_summarize_session(
                 session_id=session_id,
                 mode="session_summary",
                 provider="summarizer_openai_compat",
-                variant_id="summarizer",
-                account_name="会话总结模型",
+                variant_id="env_summarizer",
+                account_name="环境配置总结模型",
                 model_id=cfg.get("model", ""),
                 endpoint_url=url,
                 request_summary=f"Summarize {len(unsummarized)} turns",
@@ -309,5 +365,4 @@ def maybe_summarize_session(
     return {
         "summarized": True,
         "summarized_turns": len(msg_ids),
-        "context_summary": new_summary,
     }

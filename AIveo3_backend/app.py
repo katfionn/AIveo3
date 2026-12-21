@@ -1,11 +1,10 @@
-"""AIVeo3 Studio Backend — Multi-Provider AI Video/Image Platform & Admin Console."""
+"""AIVeo3 Studio Backend — Multi-Provider AI Video/Image Platform, PWA Host & Admin Console."""
 
 import json
 import os
-import time
 import uuid
+from typing import Any, Dict
 
-import requests
 from dotenv import load_dotenv
 from flask import Flask, g, jsonify, make_response, request, send_file, send_from_directory
 from werkzeug.security import generate_password_hash
@@ -33,34 +32,62 @@ def create_app() -> Flask:
     auth.ensure_admin_account()
 
     @app.after_request
-    def _cors_and_security_headers(resp):
+    def _cors_and_cache_headers(resp):
         origin = request.headers.get("Origin")
         if origin:
             resp.headers["Access-Control-Allow-Origin"] = origin
             resp.headers["Access-Control-Allow-Credentials"] = "true"
             resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
             resp.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+        path = request.path
+        if path.startswith("/styles/") or path.startswith("/js/"):
+            resp.headers.setdefault("Cache-Control", "public, max-age=3600, stale-while-revalidate=86400")
+        elif path.startswith("/assets/icons/"):
+            resp.headers.setdefault("Cache-Control", "public, max-age=2592000, immutable")
         return resp
 
     @app.route("/api/<path:_any>", methods=["OPTIONS"])
     def _options_ok(_any):
         return ("", 204)
 
+    # ------------------------------------------------------------------
+    # Health, PWA & Frontend Static Hosting
+    # ------------------------------------------------------------------
     @app.route("/api/health", methods=["GET"])
     def health():
-        return jsonify({"status": "ok", "version": "2.0.0", "time": db.utc_now_iso()})
+        return jsonify({"status": "ok", "version": "2.1.0", "time": db.utc_now_iso()})
 
     @app.route("/", methods=["GET"])
     def serve_index():
-        return send_from_directory(FRONTEND_DIR, "index.html")
+        resp = send_from_directory(FRONTEND_DIR, "index.html")
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
+    @app.route("/manifest.webmanifest", methods=["GET"])
+    def serve_manifest():
+        resp = send_from_directory(FRONTEND_DIR, "manifest.webmanifest", mimetype="application/manifest+json")
+        resp.headers["Cache-Control"] = "public, max-age=3600"
+        return resp
+
+    @app.route("/sw.js", methods=["GET"])
+    def serve_sw():
+        resp = send_from_directory(FRONTEND_DIR, "sw.js", mimetype="application/javascript")
+        resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        resp.headers["Service-Worker-Allowed"] = "/"
+        return resp
 
     @app.route("/assets/logo.png", methods=["GET"])
     def serve_logo():
         logo_path = os.path.join(PROJECT_ROOT, "AIveo3_Logo.png")
         if os.path.exists(logo_path):
-            return send_file(logo_path, mimetype="image/png")
+            resp = send_file(logo_path, mimetype="image/png")
+            resp.headers["Cache-Control"] = "public, max-age=604800"
+            return resp
         return ("", 404)
 
+    # ------------------------------------------------------------------
+    # Authentication
+    # ------------------------------------------------------------------
     @app.route("/api/auth/login", methods=["POST"])
     def login():
         body = request.get_json(silent=True) or {}
@@ -94,6 +121,9 @@ def create_app() -> Flask:
         general = db.get_setting("general")
         return jsonify({"user": g.current_user, "site_name": general.get("site_name", "AIVeo3 Studio")})
 
+    # ------------------------------------------------------------------
+    # Studio Capabilities, Presets, Capability-Filtered Models & Portfolio
+    # ------------------------------------------------------------------
     @app.route("/api/studio/capabilities", methods=["GET"])
     @auth.login_required
     def studio_capabilities():
@@ -104,6 +134,71 @@ def create_app() -> Flask:
     def studio_presets():
         return jsonify(prompt_composer.get_studio_presets())
 
+    @app.route("/api/studio/portfolio", methods=["GET"])
+    @auth.login_required
+    def studio_portfolio():
+        """Return all generated works for the current user across sessions for Portfolio Gallery view."""
+        category = (request.args.get("category") or "all").strip()
+        q = (request.args.get("q") or "").strip().lower()
+        limit = max(1, min(200, int(request.args.get("limit", 80))))
+
+        with db.db_session() as conn:
+            rows = conn.execute(
+                """
+                SELECT m.id AS message_id, m.session_id, m.turn_index, m.mode, m.prompt, m.created_at,
+                       s.title AS session_title, t.model_id, t.provider, t.duration_ms,
+                       ma.id AS media_id, ma.media_type, ma.filename, ma.mime_type, ma.size_bytes,
+                       ma.storage_type, ma.thumb_path
+                FROM session_messages m
+                JOIN sessions s ON s.id = m.session_id
+                JOIN media_assets ma ON ma.id = m.media_id
+                LEFT JOIN generation_tasks t ON t.id = m.task_id
+                WHERE s.user_id = ? AND m.media_id IS NOT NULL
+                ORDER BY m.created_at DESC
+                LIMIT ?
+                """,
+                (g.current_user["id"], limit),
+            ).fetchall()
+
+        items = []
+        for r in rows:
+            d = dict(r)
+            mode = d["mode"] or ""
+            mtype = d["media_type"] or "image"
+            if category == "video" and mtype != "video":
+                continue
+            if category == "image" and mtype != "image":
+                continue
+            if category == "commercial" and mode not in ("tvc", "ecommerce"):
+                continue
+            if q and q not in (d["prompt"] or "").lower() and q not in (d["session_title"] or "").lower() and q not in (d["model_id"] or "").lower():
+                continue
+            items.append(
+                {
+                    "message_id": d["message_id"],
+                    "session_id": d["session_id"],
+                    "session_title": d["session_title"],
+                    "turn_index": d["turn_index"],
+                    "mode": mode,
+                    "prompt": d["prompt"],
+                    "model_id": d["model_id"] or "",
+                    "provider": d["provider"] or "",
+                    "duration_ms": d["duration_ms"] or 0,
+                    "created_at": d["created_at"],
+                    "media": {
+                        "id": d["media_id"],
+                        "media_type": mtype,
+                        "filename": d["filename"],
+                        "mime_type": d["mime_type"],
+                        "size_bytes": d["size_bytes"],
+                        "storage_type": d["storage_type"],
+                        "thumb_url": f"/api/media/{d['media_id']}/thumb" if d["thumb_path"] else None,
+                        "file_url": f"/api/media/{d['media_id']}/file",
+                    },
+                }
+            )
+        return jsonify({"items": items, "total": len(items)})
+
     @app.route("/api/models", methods=["GET"])
     @auth.login_required
     def list_available_models():
@@ -112,6 +207,9 @@ def create_app() -> Flask:
         models = provider_registry.filter_models_for_accounts(accounts, capability=capability)
         return jsonify({"capability": capability, "models": models})
 
+    # ------------------------------------------------------------------
+    # Media Upload, Programmatic Thumbnails & WebDAV Transparent Fetch
+    # ------------------------------------------------------------------
     @app.route("/api/media/upload", methods=["POST"])
     @auth.login_required
     def upload_media():
@@ -146,7 +244,7 @@ def create_app() -> Flask:
         if not rec or not rec.get("thumb_path") or not os.path.exists(rec["thumb_path"]):
             return jsonify({"error": "缩略图不存在"}), 404
         resp = send_file(rec["thumb_path"], mimetype="image/webp")
-        resp.headers["Cache-Control"] = "public, max-age=86400"
+        resp.headers["Cache-Control"] = "public, max-age=86400, immutable"
         return resp
 
     @app.route("/api/media/<media_id>/file", methods=["GET"])
@@ -167,10 +265,13 @@ def create_app() -> Flask:
             conditional=True,
         )
 
+    # ------------------------------------------------------------------
+    # Multi-Session Management (Context & Summarization Run Silently via Env)
+    # ------------------------------------------------------------------
     @app.route("/api/sessions", methods=["GET"])
     @auth.login_required
     def list_sessions():
-        items = session_service.list_sessions(g.current_user["id"])
+        items = [session_service.sanitize_session_for_ui(s) for s in session_service.list_sessions(g.current_user["id"])]
         return jsonify({"sessions": items})
 
     @app.route("/api/sessions", methods=["POST"])
@@ -182,7 +283,7 @@ def create_app() -> Flask:
             title=body.get("title") or "新创作会话",
             mode=body.get("mode") or "text2video",
         )
-        return jsonify({"session": sess}), 201
+        return jsonify({"session": session_service.sanitize_session_for_ui(sess)}), 201
 
     @app.route("/api/sessions/<session_id>", methods=["GET"])
     @auth.login_required
@@ -191,7 +292,7 @@ def create_app() -> Flask:
         if not sess:
             return jsonify({"error": "会话不存在"}), 404
         messages = session_service.get_session_messages(session_id)
-        return jsonify({"session": sess, "messages": messages})
+        return jsonify({"session": session_service.sanitize_session_for_ui(sess), "messages": messages})
 
     @app.route("/api/sessions/<session_id>", methods=["PATCH"])
     @auth.login_required
@@ -200,7 +301,7 @@ def create_app() -> Flask:
         sess = session_service.update_session_title(session_id, g.current_user["id"], body.get("title") or "")
         if not sess:
             return jsonify({"error": "会话不存在"}), 404
-        return jsonify({"session": sess})
+        return jsonify({"session": session_service.sanitize_session_for_ui(sess)})
 
     @app.route("/api/sessions/<session_id>", methods=["DELETE"])
     @auth.login_required
@@ -210,21 +311,9 @@ def create_app() -> Flask:
             return jsonify({"error": "会话不存在"}), 404
         return jsonify({"ok": True})
 
-    @app.route("/api/sessions/<session_id>/summarize", methods=["POST"])
-    @auth.login_required
-    def trigger_session_summary(session_id: str):
-        sess = session_service.get_session(session_id, g.current_user["id"])
-        if not sess:
-            return jsonify({"error": "会话不存在"}), 404
-        res = session_service.maybe_summarize_session(
-            session_id,
-            force=True,
-            client_ip=auth.get_client_ip(),
-            user_id=g.current_user["id"],
-            username=g.current_user["username"],
-        )
-        return jsonify(res)
-
+    # ------------------------------------------------------------------
+    # Unified Generation Endpoint (All 7 Studio Modes)
+    # ------------------------------------------------------------------
     @app.route("/api/generate", methods=["POST"])
     @auth.login_required
     def generate():
@@ -295,6 +384,8 @@ def create_app() -> Flask:
                 if not prompt:
                     return jsonify({"error": "请输入创作提示词"}), 400
 
+            # Context memory is controlled strictly via deployment env vars
+            env_ctx_cfg = session_service.get_context_summary_env_config()
             task = task_runner.submit_task(
                 user=g.current_user,
                 client_ip=auth.get_client_ip(),
@@ -310,7 +401,7 @@ def create_app() -> Flask:
                 source_media_id=source_media_id,
                 last_frame_media_id=last_frame_media_id,
                 structured_input=structured,
-                use_session_context=bool(body.get("use_session_context", True)),
+                use_session_context=env_ctx_cfg["memory_enabled"],
             )
             return jsonify({"task": task, "session_id": session_id}), 202
         except ValueError as exc:
@@ -325,6 +416,9 @@ def create_app() -> Flask:
             return jsonify({"error": "任务不存在"}), 404
         return jsonify({"task": task})
 
+    # ------------------------------------------------------------------
+    # Admin Console — Providers & Accounts
+    # ------------------------------------------------------------------
     @app.route("/api/admin/providers/catalog", methods=["GET"])
     @auth.admin_required
     def admin_providers_catalog():
@@ -446,61 +540,94 @@ def create_app() -> Flask:
         except Exception as exc:
             return jsonify({"ok": False, "message": str(exc)}), 200
 
+    # ------------------------------------------------------------------
+    # Admin Console — Global Media Library
+    # ------------------------------------------------------------------
+    @app.route("/api/admin/media", methods=["GET"])
+    @auth.admin_required
+    def admin_list_media():
+        user_id = (request.args.get("user_id") or "").strip()
+        storage_type = (request.args.get("storage_type") or "").strip()
+        media_type = (request.args.get("media_type") or "").strip()
+        q = (request.args.get("q") or "").strip().lower()
+        limit = max(1, min(200, int(request.args.get("limit", 80))))
+
+        clauses, params = [], []
+        if user_id:
+            clauses.append("ma.user_id = ?")
+            params.append(user_id)
+        if storage_type in ("local", "webdav"):
+            clauses.append("ma.storage_type = ?")
+            params.append(storage_type)
+        if media_type in ("image", "video", "audio"):
+            clauses.append("ma.media_type = ?")
+            params.append(media_type)
+        if q:
+            clauses.append("(LOWER(ma.filename) LIKE ? OR LOWER(u.username) LIKE ?)")
+            params.extend([f"%{q}%", f"%{q}%"])
+
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with db.db_session() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT ma.*, u.username, u.display_name
+                FROM media_assets ma
+                LEFT JOIN users u ON u.id = ma.user_id
+                {where_sql}
+                ORDER BY ma.created_at DESC
+                LIMIT ?
+                """,
+                params + [limit],
+            ).fetchall()
+
+        items = []
+        for r in rows:
+            d = dict(r)
+            items.append(
+                {
+                    "id": d["id"],
+                    "user_id": d["user_id"],
+                    "username": d.get("username") or "unknown",
+                    "display_name": d.get("display_name") or d.get("username") or "unknown",
+                    "media_type": d["media_type"],
+                    "filename": d["filename"],
+                    "mime_type": d["mime_type"],
+                    "size_bytes": d["size_bytes"],
+                    "storage_type": d["storage_type"],
+                    "thumb_url": f"/api/media/{d['id']}/thumb" if d.get("thumb_path") else None,
+                    "file_url": f"/api/media/{d['id']}/file",
+                    "created_at": d["created_at"],
+                }
+            )
+        return jsonify({"items": items, "total": len(items)})
+
+    @app.route("/api/admin/media/<media_id>", methods=["DELETE"])
+    @auth.admin_required
+    def admin_delete_media(media_id: str):
+        rec = media_service.get_media_record(media_id)
+        if not rec:
+            return jsonify({"error": "媒体记录不存在"}), 404
+        for p in (rec.get("local_path"), rec.get("thumb_path")):
+            if p and os.path.exists(p):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+        with db.db_session() as conn:
+            conn.execute("DELETE FROM media_assets WHERE id = ?", (media_id,))
+        return jsonify({"ok": True})
+
+    # ------------------------------------------------------------------
+    # Admin Console — WebDAV & General Settings (Summarizer is Env-Only)
+    # ------------------------------------------------------------------
     @app.route("/api/admin/settings", methods=["GET"])
     @auth.admin_required
     def admin_get_settings():
-        summarizer = db.get_setting("summarizer")
         webdav = db.get_setting("webdav")
         general = db.get_setting("general")
-        if summarizer.get("api_key"):
-            summarizer["api_key"] = summarizer["api_key"][:4] + "****"
         if webdav.get("password"):
             webdav["password"] = "****"
-        return jsonify({"summarizer": summarizer, "webdav": webdav, "general": general})
-
-    @app.route("/api/admin/settings/summarizer", methods=["PUT"])
-    @auth.admin_required
-    def admin_update_summarizer():
-        body = request.get_json(silent=True) or {}
-        curr = db.get_setting("summarizer")
-        api_key = body.get("api_key", "")
-        if "****" in str(api_key):
-            api_key = curr.get("api_key", "")
-        max_turns = max(2, min(10, int(body.get("max_turns_before_summary", curr.get("max_turns_before_summary", 10)))))
-        updated = {
-            "enabled": bool(body.get("enabled", curr.get("enabled", False))),
-            "base_url": (body.get("base_url") or curr.get("base_url", "https://api.openai.com/v1")).strip(),
-            "api_key": api_key.strip(),
-            "model": (body.get("model") or curr.get("model", "gpt-4o-mini")).strip(),
-            "max_turns_before_summary": max_turns,
-            "system_prompt": body.get("system_prompt") or curr.get("system_prompt", ""),
-        }
-        db.set_setting("summarizer", updated)
-        return jsonify({"ok": True})
-
-    @app.route("/api/admin/settings/summarizer/test", methods=["POST"])
-    @auth.admin_required
-    def admin_test_summarizer():
-        cfg = db.get_setting("summarizer")
-        if not cfg.get("base_url") or not cfg.get("api_key") or not cfg.get("model"):
-            return jsonify({"ok": False, "message": "请先配置总结模型的 Base URL、API Key 与 Model"})
-        url = cfg["base_url"].rstrip("/")
-        if not url.endswith("/chat/completions"):
-            url += "/chat/completions"
-        t0 = time.time()
-        try:
-            r = requests.post(
-                url,
-                headers={"Authorization": f"Bearer {cfg['api_key']}", "Content-Type": "application/json"},
-                json={"model": cfg["model"], "messages": [{"role": "user", "content": "ping"}], "max_tokens": 8},
-                timeout=20,
-            )
-            ms = int((time.time() - t0) * 1000)
-            if r.status_code < 400:
-                return jsonify({"ok": True, "latency_ms": ms, "message": "总结模型连通测试成功"})
-            return jsonify({"ok": False, "latency_ms": ms, "message": f"HTTP {r.status_code}: {r.text[:220]}"})
-        except Exception as exc:
-            return jsonify({"ok": False, "message": str(exc)})
+        return jsonify({"webdav": webdav, "general": general})
 
     @app.route("/api/admin/settings/webdav", methods=["PUT"])
     @auth.admin_required
@@ -549,6 +676,9 @@ def create_app() -> Flask:
         db.set_setting("general", curr)
         return jsonify({"ok": True})
 
+    # ------------------------------------------------------------------
+    # Admin Console — User Account Management
+    # ------------------------------------------------------------------
     @app.route("/api/admin/users", methods=["GET"])
     @auth.admin_required
     def admin_list_users():
@@ -617,19 +747,23 @@ def create_app() -> Flask:
             return jsonify({"error": "用户不存在"}), 404
         return jsonify({"ok": True})
 
+    # ------------------------------------------------------------------
+    # Admin Console — LLM Observability Logs & Metrics
+    # ------------------------------------------------------------------
     @app.route("/api/admin/logs", methods=["GET"])
     @auth.admin_required
     def admin_logs():
-        res = telemetry.query_logs(
-            limit=int(request.args.get("limit", 50)),
-            offset=int(request.args.get("offset", 0)),
-            provider=request.args.get("provider") or None,
-            model_id=request.args.get("model_id") or None,
-            status=request.args.get("status") or None,
-            client_ip=request.args.get("client_ip") or None,
-            search=request.args.get("search") or None,
+        return jsonify(
+            telemetry.query_api_logs(
+                page=int(request.args.get("page", 1)),
+                limit=int(request.args.get("limit", 30)),
+                provider=request.args.get("provider"),
+                model_id=request.args.get("model_id"),
+                status=request.args.get("status"),
+                client_ip=request.args.get("client_ip"),
+                search=request.args.get("search"),
+            )
         )
-        return jsonify(res)
 
     @app.route("/api/admin/metrics", methods=["GET"])
     @auth.admin_required
@@ -644,5 +778,4 @@ app = create_app()
 if __name__ == "__main__":
     port = int(os.getenv("PORT", "5000"))
     host = os.getenv("HOST", "0.0.0.0")
-    debug = os.getenv("FLASK_DEBUG", "false").lower() == "true"
-    app.run(host=host, port=port, debug=debug)
+    app.run(host=host, port=port, debug=os.getenv("FLASK_DEBUG", "0") == "1")

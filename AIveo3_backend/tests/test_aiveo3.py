@@ -1,4 +1,4 @@
-"""Comprehensive automated test suite for AIVeo3 Studio v2.0."""
+"""Comprehensive automated test suite for AIVeo3 Studio v2.1."""
 
 import base64
 import io
@@ -51,15 +51,30 @@ def _login(client, username="testadmin", password="SecretPass123!"):
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_health_and_auth_rbac(client):
+def test_health_pwa_and_auth_rbac(client):
     assert client.get("/api/health").status_code == 200
     assert client.get("/api/auth/me").status_code == 401
+
+    # Verify PWA endpoints
+    manifest_resp = client.get("/manifest.webmanifest")
+    assert manifest_resp.status_code == 200
+    assert "application/manifest+json" in manifest_resp.content_type
+
+    sw_resp = client.get("/sw.js")
+    assert sw_resp.status_code == 200
+    assert sw_resp.headers.get("Service-Worker-Allowed") == "/"
 
     admin_hdr = _login(client)
     me = client.get("/api/auth/me", headers=admin_hdr).get_json()
     assert me["user"]["username"] == "testadmin"
     assert me["user"]["role"] == "admin"
 
+    # Admin settings must NOT expose context/summarizer UI configuration
+    settings = client.get("/api/admin/settings", headers=admin_hdr).get_json()
+    assert "summarizer" not in settings
+    assert "webdav" in settings
+
+    # Admin creates a regular user
     r = client.post(
         "/api/admin/users",
         headers=admin_hdr,
@@ -113,22 +128,14 @@ def test_dynamic_provider_catalog_variants_and_capability_filtering(client):
     r1 = client.post(
         "/api/admin/accounts",
         headers=admin_hdr,
-        json={
-            "name": "Google Main",
-            "variant_id": "google_gemini_api",
-            "credentials": {"api_key": "AIzaSy-test-key"},
-        },
+        json={"name": "Google Main", "variant_id": "google_gemini_api", "credentials": {"api_key": "AIzaSy-test-key"}},
     )
     assert r1.status_code == 201
 
     r2 = client.post(
         "/api/admin/accounts",
         headers=admin_hdr,
-        json={
-            "name": "OpenAI Main",
-            "variant_id": "openai_official",
-            "credentials": {"api_key": "sk-proj-test-key"},
-        },
+        json={"name": "OpenAI Main", "variant_id": "openai_official", "credentials": {"api_key": "sk-proj-test-key"}},
     )
     assert r2.status_code == 201
 
@@ -171,7 +178,7 @@ def test_tvc_and_ecommerce_structured_validation_and_policies(client):
     assert bad_eco.status_code == 400
 
 
-def test_media_upload_thumbnail_and_webdav_offload_pullback(client):
+def test_media_upload_thumbnail_webdav_and_admin_media_library(client):
     admin_hdr = _login(client)
 
     client.put(
@@ -225,26 +232,29 @@ def test_media_upload_thumbnail_and_webdav_offload_pullback(client):
         assert file_resp.status_code == 200
         assert file_resp.data == png_bytes
 
+        # Admin Global Media Library lists the uploaded WebDAV asset
+        lib = client.get("/api/admin/media?storage_type=webdav", headers=admin_hdr).get_json()
+        assert lib["total"] >= 1
+        assert any(item["id"] == media["id"] for item in lib["items"])
 
-def test_end_to_end_generation_telemetry_and_session_summarization(client):
+
+def test_end_to_end_generation_portfolio_and_env_context_summarization(client, monkeypatch):
+    from services import session_service
+
+    # Configure context summarization strictly via deployment env vars
+    monkeypatch.setenv("CONTEXT_MEMORY_ENABLED", "true")
+    monkeypatch.setenv("CONTEXT_SUMMARY_ENABLED", "true")
+    monkeypatch.setenv("CONTEXT_SUMMARY_BASE_URL", "https://sum.mock.local/v1")
+    monkeypatch.setenv("CONTEXT_SUMMARY_API_KEY", "sk-env-sum")
+    monkeypatch.setenv("CONTEXT_SUMMARY_MODEL", "gpt-4o-mini")
+    monkeypatch.setenv("CONTEXT_SUMMARY_MAX_TURNS", "2")
+
     admin_hdr = _login(client)
     acc_id = client.post(
         "/api/admin/accounts",
         headers=admin_hdr,
         json={"name": "OpenAI", "variant_id": "openai_official", "credentials": {"api_key": "sk-test"}},
     ).get_json()["id"]
-
-    client.put(
-        "/api/admin/settings/summarizer",
-        headers=admin_hdr,
-        json={
-            "enabled": True,
-            "base_url": "https://sum.mock.local/v1",
-            "api_key": "sk-sum",
-            "model": "gpt-4o-mini",
-            "max_turns_before_summary": 2,
-        },
-    )
 
     sess_id = client.post("/api/sessions", headers=admin_hdr, json={"title": "测试会话"}).get_json()["session"]["id"]
     fake_png_b64 = base64.b64encode(_make_png_bytes(512, 512)).decode("ascii")
@@ -289,10 +299,20 @@ def test_end_to_end_generation_telemetry_and_session_summarization(client):
             assert st["status"] == "succeeded"
             assert st["media"]["thumb_url"] is not None
 
-    sess_detail = client.get(f"/api/sessions/{sess_id}", headers=admin_hdr).get_json()
-    assert "赛博朋克" in sess_detail["session"]["context_summary"]
-    assert sess_detail["session"]["summarized_turn_count"] == 2
+    # UI session response must NOT expose context_summary fields
+    sess_ui = client.get(f"/api/sessions/{sess_id}", headers=admin_hdr).get_json()["session"]
+    assert "context_summary" not in sess_ui
 
+    # Backend DB silently summarized after 2 turns via env config
+    raw_sess = session_service.get_session(sess_id)
+    assert "赛博朋克" in raw_sess["context_summary"]
+    assert raw_sess["summarized_turn_count"] == 2
+
+    # Portfolio Gallery API returns generated works
+    pf = client.get("/api/studio/portfolio?category=image", headers=admin_hdr).get_json()
+    assert pf["total"] == 2
+
+    # Verify telemetry logs & metrics recorded IP, tokens, and env summarizer call
     metrics = client.get("/api/admin/metrics", headers=admin_hdr).get_json()
     assert metrics["total_calls"] >= 3
     assert metrics["total_tokens"] == 370 * 2 + 110
