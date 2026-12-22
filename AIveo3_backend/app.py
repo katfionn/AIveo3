@@ -353,6 +353,7 @@ def create_app() -> Flask:
         ref_media_ids = list(body.get("reference_media_ids") or [])
         source_media_id = body.get("source_media_id") or None
         last_frame_media_id = body.get("last_frame_media_id") or None
+        mask_media_id = body.get("mask_media_id") or None
         input_media_entries = []
 
         try:
@@ -398,6 +399,8 @@ def create_app() -> Flask:
                     return jsonify({"error": "请输入图片编辑指令"}), 400
                 if source_media_id:
                     input_media_entries.append({"id": source_media_id, "label": "待修原图"})
+                if mask_media_id:
+                    input_media_entries.append({"id": mask_media_id, "label": "画笔蒙版"})
                 for mid in ref_media_ids:
                     if mid:
                         input_media_entries.append({"id": mid, "label": "融合参考图"})
@@ -432,6 +435,7 @@ def create_app() -> Flask:
                 reference_media_ids=ref_media_ids,
                 source_media_id=source_media_id,
                 last_frame_media_id=last_frame_media_id,
+                mask_media_id=mask_media_id,
                 structured_input=structured,
                 use_session_context=env_ctx_cfg["memory_enabled"],
             )
@@ -504,7 +508,7 @@ def create_app() -> Flask:
                 mid = str(item["id"]).strip()
                 if mid and mid not in seen_ids:
                     seen_ids.add(mid)
-                    normalized_catalog.append(item)
+                    normalized_catalog.append(provider_registry.normalize_model_meta(variant, item))
         for mid in enabled_models:
             mid = str(mid).strip()
             if mid and mid not in seen_ids:
@@ -546,6 +550,9 @@ def create_app() -> Flask:
         acc = db.get_provider_account(account_id, include_secrets=False)
         if not acc:
             return jsonify({"error": "服务商账号不存在"}), 404
+        variant = provider_registry.get_variant(acc["variant_id"])
+        if variant:
+            acc["models_catalog"] = provider_registry.get_account_models_catalog(acc, variant)
         return jsonify({"account": acc})
 
     @app.route("/api/admin/accounts/<account_id>", methods=["PUT"])
@@ -593,7 +600,7 @@ def create_app() -> Flask:
                 mid = str(item["id"]).strip()
                 if mid and mid not in seen_ids:
                     seen_ids.add(mid)
-                    normalized_catalog.append(item)
+                    normalized_catalog.append(provider_registry.normalize_model_meta(variant, item))
         for mid in (enabled_models or []):
             mid = str(mid).strip()
             if mid and mid not in seen_ids:

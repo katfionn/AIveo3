@@ -16,8 +16,8 @@
   <link rel="icon" type="image/png" href="/assets/logo.png" />
   <link rel="shortcut icon" type="image/png" href="/assets/logo.png" />
   <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png" />
-  <link rel="preload" href="/styles/glass-theme.css?v=2.3.1" as="style" />
-  <link rel="stylesheet" href="/styles/glass-theme.css?v=2.3.1" />
+  <link rel="preload" href="/styles/glass-theme.css?v=2.3.2" as="style" />
+  <link rel="stylesheet" href="/styles/glass-theme.css?v=2.3.2" />
 </head>
 <body>
   <!-- GPU-Composited Volumetric Ray-Traced Ambient Backdrop -->
@@ -397,6 +397,42 @@
     </div>
   </div>
 
+
+  <!-- Stitch-Style Brush Mask Editor Modal (Image Edit Inpainting) -->
+  <div id="mask-editor-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="画笔局部编辑">
+    <div class="glass-card modal-dialog mask-editor-dialog">
+      <div class="modal-header mask-editor-header">
+        <div>
+          <h3>画笔局部编辑 · Mask Studio</h3>
+          <span id="mask-editor-sub" class="muted-text" style="font-size:12px;">涂抹需要重绘的区域（蓝紫色高亮区域即为重绘蒙版）</span>
+        </div>
+        <button id="mask-editor-close-btn" class="btn-ghost btn-sm" type="button">关闭 ✕</button>
+      </div>
+      <div class="mask-canvas-stage" id="mask-canvas-stage">
+        <div class="mask-canvas-wrap" id="mask-canvas-wrap">
+          <canvas id="mask-bg-canvas"></canvas>
+          <canvas id="mask-draw-canvas"></canvas>
+        </div>
+      </div>
+      <div class="mask-toolbar-dock">
+        <div class="mask-tool-group">
+          <button type="button" id="mask-tool-brush" class="mask-tool-btn active" data-tool="brush">🖌 画笔涂抹</button>
+          <button type="button" id="mask-tool-eraser" class="mask-tool-btn" data-tool="eraser">⌫ 橡皮擦</button>
+        </div>
+        <div class="mask-size-group">
+          <span class="muted-text" style="font-size:11px;">笔刷</span>
+          <input type="range" id="mask-brush-size" min="8" max="96" value="34" />
+          <span id="mask-brush-size-val" class="mono-num" style="font-size:11px;min-width:34px;">34px</span>
+        </div>
+        <div class="mask-action-group">
+          <button type="button" id="mask-undo-btn" class="btn-ghost btn-xs">↶ 撤销</button>
+          <button type="button" id="mask-clear-btn" class="btn-ghost btn-xs">🗑 清空</button>
+          <button type="button" id="mask-apply-btn" class="btn-primary btn-sm">✓ 应用画笔蒙版</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Structured Human-Readable Log Inspector Modal -->
   <div id="log-modal" class="modal-backdrop hidden">
     <div class="glass-card modal-dialog">
@@ -452,11 +488,11 @@
     </div>
   </div>
 
-  <script defer src="/js/glass-ui.js?v=2.3.1"></script>
-  <script defer src="/js/raytrace.js?v=2.3.1"></script>
-  <script defer src="/js/api.js?v=2.3.1"></script>
-  <script defer src="/js/studio.js?v=2.3.1"></script>
-  <script defer src="/js/admin.js?v=2.3.1"></script>
-  <script defer src="/js/main.js?v=2.3.1"></script>
+  <script defer src="/js/glass-ui.js?v=2.3.2"></script>
+  <script defer src="/js/raytrace.js?v=2.3.2"></script>
+  <script defer src="/js/api.js?v=2.3.2"></script>
+  <script defer src="/js/studio.js?v=2.3.2"></script>
+  <script defer src="/js/admin.js?v=2.3.2"></script>
+  <script defer src="/js/main.js?v=2.3.2"></script>
 </body>
 </html>

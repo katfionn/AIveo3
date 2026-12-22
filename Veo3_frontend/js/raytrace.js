@@ -1,9 +1,10 @@
-/* AIVeo3 Studio v2.3 — 8-Source Randomized Volumetric Ray-Traced Lighting & Specular Sheen
- * Standard Mode: 8 GPU-composited light sources randomly assigned across 4 physical behaviors:
- *   1) scatter       — 散射 (wide dispersed chromatic halo)
- *   2) diffuse       — 漫反射 (soft ambient glass-edge reflection wash)
- *   3) move-breathe  — 边移动边呼吸 (orbit drift + rhythmic intensity pulse)
- *   4) fixed-breathe — 固定位置呼吸 (anchored spatial bloom breathing)
+/* AIVeo3 Studio v2.3.2 — Brighter 8-Source Volumetric Breathing Light Field
+ * Standard Mode: 8 GPU-composited light sources randomly distributed across 5 physical behaviors:
+ *   1) wander       — 随机游走 (organic multi-waypoint drift + breathing)
+ *   2) scatter-30   — 随机朝一个方向 30° 角张开线性散射 (directional 30-deg cone beam)
+ *   3) diffuse-120  — 随机朝一个方向 120° 角漫反射 (directional 120-deg wide reflection fan)
+ *   4) fixed-breathe— 随机大小原地呼吸 (randomized size anchored pulse)
+ *   5) move-breathe — 随机大小的边游走边呼吸 (randomized size wandering pulse)
  */
 
 (function () {
@@ -17,30 +18,30 @@
   let hoveredCard = null;
   let lightsBuilt = false;
 
-  const LIGHT_TYPES = ["scatter", "diffuse", "move-breathe", "fixed-breathe"];
+  const LIGHT_TYPES = ["wander", "scatter-30", "diffuse-120", "fixed-breathe", "move-breathe"];
 
-  // Harmonious Obsidian-Sapphire / Ice-Cyan / Deep-Indigo / Warm-Amber spectrum
+  // Brighter luminous Obsidian-Sapphire / Ice-Cyan / Electric-Indigo / Warm-Gold spectrum
   const PALETTES = [
-    ["rgba(191, 219, 254, 0.36)", "rgba(59, 130, 246, 0.22)"],
-    ["rgba(99, 102, 241, 0.34)", "rgba(37, 99, 235, 0.18)"],
-    ["rgba(251, 191, 36, 0.24)", "rgba(217, 119, 6, 0.10)"],
-    ["rgba(56, 189, 248, 0.30)", "rgba(59, 130, 246, 0.14)"],
-    ["rgba(129, 140, 248, 0.30)", "rgba(79, 70, 229, 0.14)"],
-    ["rgba(167, 139, 250, 0.26)", "rgba(99, 102, 241, 0.12)"],
-    ["rgba(253, 186, 116, 0.22)", "rgba(245, 158, 11, 0.08)"],
-    ["rgba(147, 197, 253, 0.32)", "rgba(37, 99, 235, 0.16)"],
+    ["rgba(191, 219, 254, 0.56)", "rgba(59, 130, 246, 0.34)"],
+    ["rgba(129, 140, 248, 0.52)", "rgba(59, 130, 246, 0.30)"],
+    ["rgba(253, 224, 71, 0.36)", "rgba(245, 158, 11, 0.18)"],
+    ["rgba(56, 189, 248, 0.50)", "rgba(37, 99, 235, 0.28)"],
+    ["rgba(165, 180, 252, 0.48)", "rgba(99, 102, 241, 0.26)"],
+    ["rgba(196, 181, 253, 0.44)", "rgba(124, 58, 237, 0.22)"],
+    ["rgba(253, 186, 116, 0.38)", "rgba(234, 88, 12, 0.16)"],
+    ["rgba(147, 197, 253, 0.54)", "rgba(37, 99, 235, 0.30)"],
   ];
 
-  // 8 well-distributed anchor zones across the viewport so no corner feels dead
+  // 8 balanced viewport anchor zones
   const ANCHORS = [
-    { x: 82, y: 6 },
-    { x: 8, y: 22 },
-    { x: 50, y: 92 },
-    { x: 24, y: 74 },
-    { x: 88, y: 58 },
-    { x: 46, y: 14 },
-    { x: 72, y: 84 },
-    { x: 14, y: 52 },
+    { x: 80, y: 8 },
+    { x: 10, y: 20 },
+    { x: 52, y: 88 },
+    { x: 22, y: 74 },
+    { x: 86, y: 56 },
+    { x: 45, y: 14 },
+    { x: 70, y: 82 },
+    { x: 14, y: 48 },
   ];
 
   function randBetween(min, max) {
@@ -62,10 +63,10 @@
     lightsBuilt = true;
     field.innerHTML = "";
 
-    // Guarantee all 4 behaviors appear while randomizing the remaining 4 slots
+    // Guarantee all 5 behaviors appear across the 8 sources + 3 random picks
     const assignedTypes = shuffle([
       ...LIGHT_TYPES,
-      ...Array.from({ length: 4 }, () => LIGHT_TYPES[Math.floor(Math.random() * LIGHT_TYPES.length)]),
+      ...Array.from({ length: 3 }, () => LIGHT_TYPES[Math.floor(Math.random() * LIGHT_TYPES.length)]),
     ]);
     const shuffledPalettes = shuffle(PALETTES);
 
@@ -77,39 +78,59 @@
       orb.className = `rt-beam rt-orb rt-orb--${type}`;
       orb.dataset.lightType = type;
 
-      const jitterX = randBetween(-7, 7);
-      const jitterY = randBetween(-6, 6);
-      const leftPct = Math.max(-8, Math.min(96, anchor.x + jitterX));
-      const topPct = Math.max(-8, Math.min(96, anchor.y + jitterY));
+      const jitterX = randBetween(-8, 8);
+      const jitterY = randBetween(-7, 7);
+      const leftPct = Math.max(-6, Math.min(94, anchor.x + jitterX));
+      const topPct = Math.max(-6, Math.min(94, anchor.y + jitterY));
+      const randomAngle = Math.round(randBetween(0, 360));
 
       let width, height, gradient;
-      if (type === "scatter") {
-        // 散射: wide multi-ring dispersed luminous halo
-        width = Math.round(randBetween(440, 620));
-        height = Math.round(randBetween(420, 580));
-        gradient = `radial-gradient(circle, ${c1} 0%, ${c2} 34%, rgba(147,197,253,0.06) 62%, transparent 80%)`;
-      } else if (type === "diffuse") {
-        // 漫反射: broad soft elliptical ambient reflection wash
-        width = Math.round(randBetween(560, 780));
-        height = Math.round(randBetween(280, 420));
-        gradient = `radial-gradient(ellipse at center, ${c1} 0%, ${c2} 48%, transparent 78%)`;
+      let sMin = randBetween(0.76, 0.92).toFixed(2);
+      let sMax = randBetween(1.12, 1.38).toFixed(2);
+
+      if (type === "scatter-30") {
+        // 30-degree linear directional scatter cone rotated to a random heading
+        const size = Math.round(randBetween(540, 780));
+        width = size;
+        height = size;
+        gradient = `conic-gradient(from -15deg at 50% 50%, transparent 0deg, ${c2} 5deg, ${c1} 15deg, ${c2} 25deg, transparent 30deg, transparent 360deg)`;
+      } else if (type === "diffuse-120") {
+        // 120-degree wide directional diffuse reflection fan rotated to a random heading
+        const size = Math.round(randBetween(600, 860));
+        width = size;
+        height = size;
+        gradient = `conic-gradient(from -60deg at 50% 50%, transparent 0deg, ${c2} 22deg, ${c1} 60deg, ${c2} 98deg, transparent 120deg, transparent 360deg)`;
+      } else if (type === "wander") {
+        // Random organic wandering luminous bloom
+        const size = Math.round(randBetween(360, 560));
+        width = size;
+        height = size;
+        gradient = `radial-gradient(circle, ${c1} 0%, ${c2} 40%, rgba(147,197,253,0.08) 66%, transparent 80%)`;
       } else if (type === "move-breathe") {
-        // 边移动边呼吸: medium focused volumetric cone
-        width = Math.round(randBetween(380, 540));
-        height = Math.round(randBetween(380, 540));
-        gradient = `radial-gradient(circle, ${c1} 0%, ${c2} 40%, transparent 74%)`;
+        // Randomized size wandering + deep breathing
+        const size = Math.round(randBetween(280, 620));
+        width = size;
+        height = size;
+        sMin = randBetween(0.68, 0.86).toFixed(2);
+        sMax = randBetween(1.18, 1.46).toFixed(2);
+        gradient = `radial-gradient(circle, ${c1} 0%, ${c2} 42%, transparent 76%)`;
       } else {
-        // 固定位置呼吸: anchored pulsing spotlight
-        width = Math.round(randBetween(340, 500));
-        height = Math.round(randBetween(340, 500));
-        gradient = `radial-gradient(circle, ${c1} 0%, ${c2} 42%, transparent 74%)`;
+        // fixed-breathe: randomized size anchored breathing
+        const size = Math.round(randBetween(260, 600));
+        width = size;
+        height = size;
+        sMin = randBetween(0.66, 0.84).toFixed(2);
+        sMax = randBetween(1.20, 1.48).toFixed(2);
+        gradient = `radial-gradient(circle, ${c1} 0%, ${c2} 44%, transparent 76%)`;
       }
 
-      const dx1 = Math.round(randBetween(-95, 95));
-      const dy1 = Math.round(randBetween(-75, 75));
-      const dx2 = Math.round(randBetween(-95, 95));
-      const dy2 = Math.round(randBetween(-75, 75));
-      const dur = randBetween(11, 22).toFixed(1);
+      const dx1 = Math.round(randBetween(-135, 135));
+      const dy1 = Math.round(randBetween(-105, 105));
+      const dx2 = Math.round(randBetween(-135, 135));
+      const dy2 = Math.round(randBetween(-105, 105));
+      const dx3 = Math.round(randBetween(-110, 110));
+      const dy3 = Math.round(randBetween(-90, 90));
+      const dur = randBetween(10, 20).toFixed(1);
       const delay = (-randBetween(0, 14)).toFixed(1);
 
       orb.style.width = `${width}px`;
@@ -117,10 +138,15 @@
       orb.style.left = `${leftPct.toFixed(1)}%`;
       orb.style.top = `${topPct.toFixed(1)}%`;
       orb.style.background = gradient;
+      orb.style.setProperty("--rt-angle", `${randomAngle}deg`);
       orb.style.setProperty("--rt-dx1", `${dx1}px`);
       orb.style.setProperty("--rt-dy1", `${dy1}px`);
       orb.style.setProperty("--rt-dx2", `${dx2}px`);
       orb.style.setProperty("--rt-dy2", `${dy2}px`);
+      orb.style.setProperty("--rt-dx3", `${dx3}px`);
+      orb.style.setProperty("--rt-dy3", `${dy3}px`);
+      orb.style.setProperty("--rt-smin", sMin);
+      orb.style.setProperty("--rt-smax", sMax);
       orb.style.animationDuration = `${dur}s`;
       orb.style.animationDelay = `${delay}s`;
 
@@ -140,7 +166,7 @@
     }
     const aospSub = document.getElementById("aosp-sub-eco");
     const aospPill = document.getElementById("aosp-eco-pill");
-    if (aospSub) aospSub.textContent = ecoMode ? "省电模式（已降低光追采样与模糊开销）" : "标准模式（8 光源随机体积光场）";
+    if (aospSub) aospSub.textContent = ecoMode ? "省电模式（已降低光追采样与模糊开销）" : "标准模式（8 光源 5 态随机呼吸体积光场）";
     if (aospPill) aospPill.textContent = ecoMode ? "省电" : "标准";
   }
 
