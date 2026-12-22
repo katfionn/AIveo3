@@ -42,6 +42,7 @@ class AliyunBailianAdapter(BaseProviderAdapter):
     def test_connection(self) -> Dict[str, Any]:
         if self.variant["id"] == "aliyun_bailian_compatible":
             return OpenAIProviderAdapter(self.variant, self.credentials).test_connection()
+        # Probe task endpoint with a dummy id — 404/400 with valid auth proves key & endpoint reachability, 401/403 means invalid key
         url = provider_registry.resolve_endpoint(
             self.variant, self.credentials, "task_poll", task_id="connectivity-probe"
         )
@@ -207,6 +208,9 @@ class AliyunBailianAdapter(BaseProviderAdapter):
             }
             if req.reference_images:
                 inp["base_image_url"] = read_file_as_data_uri(req.reference_images[0])
+            if req.mask_image_path:
+                inp["function"] = "description_edit_with_mask"
+                inp["mask_image_url"] = read_file_as_data_uri(req.mask_image_path)
             payload = {
                 "model": req.model_id,
                 "input": inp,
@@ -237,6 +241,7 @@ class AliyunBailianAdapter(BaseProviderAdapter):
             output = body.get("output") or {}
 
         image_url = None
+        # Support both multimodal choices[] and image-synthesis results[]
         results = output.get("results") or []
         if results and isinstance(results[0], dict):
             image_url = results[0].get("url")

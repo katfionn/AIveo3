@@ -20,6 +20,7 @@ class GenerationRequest:
     reference_images: List[str] = field(default_factory=list)
     source_video_path: Optional[str] = None
     last_frame_image: Optional[str] = None
+    mask_image_path: Optional[str] = None
     extra_params: Dict[str, Any] = field(default_factory=dict)
 
 

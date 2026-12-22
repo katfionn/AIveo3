@@ -32,6 +32,7 @@ def submit_task(
     reference_media_ids: Optional[List[str]] = None,
     source_media_id: Optional[str] = None,
     last_frame_media_id: Optional[str] = None,
+    mask_media_id: Optional[str] = None,
     structured_input: Optional[Dict[str, Any]] = None,
     use_session_context: bool = True,
 ) -> Dict[str, Any]:
@@ -116,6 +117,7 @@ def submit_task(
         reference_media_ids=reference_media_ids or [],
         source_media_id=source_media_id,
         last_frame_media_id=last_frame_media_id,
+        mask_media_id=mask_media_id,
     )
 
     return get_task(task_id)
@@ -148,6 +150,7 @@ def _execute_task_worker(
     reference_media_ids: List[str],
     source_media_id: Optional[str],
     last_frame_media_id: Optional[str],
+    mask_media_id: Optional[str] = None,
 ) -> None:
     t0 = time.time()
     _update_task(task_id, status="running", progress=10, started_at=db.utc_now_iso())
@@ -173,6 +176,10 @@ def _execute_task_worker(
         if last_frame_media_id:
             last_frame_path, _ = media_service.ensure_local_file(last_frame_media_id)
 
+        mask_image_path = None
+        if mask_media_id:
+            mask_image_path, _ = media_service.ensure_local_file(mask_media_id)
+
         gen_req = GenerationRequest(
             mode=mode,
             model_id=model_meta["id"],
@@ -183,6 +190,7 @@ def _execute_task_worker(
             reference_images=ref_paths,
             source_video_path=source_video_path,
             last_frame_image=last_frame_path,
+            mask_image_path=mask_image_path,
         )
 
         general_cfg = db.get_setting("general")

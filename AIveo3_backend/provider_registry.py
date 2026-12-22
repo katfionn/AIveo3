@@ -102,6 +102,39 @@ def resolve_endpoint(
 
 
 
+VIDEO_CAPABILITIES = {"text2video", "img2video", "video_edit", "tvc"}
+IMAGE_CAPABILITIES = {"text2image", "image_edit", "ecommerce"}
+
+
+def infer_mask_edit_support(
+    variant: Dict[str, Any],
+    model_id: str,
+    media_type: str,
+    capabilities: Optional[List[str]] = None,
+    protocol: str = "",
+) -> bool:
+    """Detect whether a model natively supports brush/mask inpainting edits."""
+    caps = list(capabilities or [])
+    if media_type != "image" or "image_edit" not in caps:
+        return False
+    mid = (model_id or "").lower()
+    proto = (protocol or "").lower()
+    # Explicitly non-mask text-to-image-only models
+    if any(k in mid for k in ("dall-e-3", "dalle-3", "imagen-3.0-generate", "imagen-4.0-generate", "imagen-4.0-fast", "imagen-4.0-ultra")):
+        return False
+    # Known mask/inpainting capable models
+    if any(k in mid for k in (
+        "gpt-image", "dall-e-2", "dalle-2", "inpaint", "imageedit", "image-edit",
+        "x-painting", "capability", "edit", "flux-fill", "kontext",
+        "gemini-2.0-flash", "gemini-2.5-flash-image", "gemini-3-pro-image", "nano-banana",
+    )):
+        return True
+    # Protocol-level support
+    if proto in ("openai_images", "gemini_image", "gemini_generate_content_image", "dashscope_image_edit"):
+        return True
+    return False
+
+
 def infer_model_meta(variant: Dict[str, Any], model_id: str, display_name: str = "") -> Dict[str, Any]:
     """Dynamically infer media capabilities & protocol for any model returned by an upstream API."""
     # If providers.json has known metadata hints for this exact model ID, use as baseline
@@ -111,6 +144,15 @@ def infer_model_meta(variant: Dict[str, Any], model_id: str, display_name: str =
             if display_name:
                 out["name"] = display_name
             out["recommended_media"] = True
+            detected_mask = infer_mask_edit_support(
+                variant,
+                model_id,
+                out.get("media_type", "image"),
+                out.get("capabilities", []),
+                out.get("protocol", ""),
+            )
+            out["detected_mask_edit"] = detected_mask
+            out.setdefault("supports_mask_edit", detected_mask)
             return out
 
     mid = model_id.lower()
@@ -128,11 +170,11 @@ def infer_model_meta(variant: Dict[str, Any], model_id: str, display_name: str =
         aspect_ratios = ["16:9", "9:16", "1:1"]
         durations = [4, 5, 6, 8]
         if vendor == "google":
-            protocol = "vertex_predict_long_running" if "vertex" in vid else "gemini_predict_long_running"
+            protocol = "veo_predict"
         elif vendor == "openai":
             protocol = "openai_videos"
         else:
-            protocol = "dashscope_video_async"
+            protocol = "dashscope_video"
         recommended_media = True
     elif is_image:
         media_type = "image"
@@ -140,21 +182,22 @@ def infer_model_meta(variant: Dict[str, Any], model_id: str, display_name: str =
         aspect_ratios = ["1:1", "3:4", "4:3", "16:9", "9:16"]
         durations = []
         if vendor == "google":
-            protocol = "gemini_generate_content_image" if "gemini" in mid else ("vertex_imagen" if "vertex" in vid else "gemini_imagen")
+            protocol = "gemini_image" if "gemini" in mid else "imagen_predict"
         elif vendor == "openai":
             protocol = "openai_images"
         else:
-            protocol = "dashscope_image_async"
+            protocol = "dashscope_image_edit" if ("edit" in mid or "painting" in mid) else "dashscope_image"
         recommended_media = True
     else:
-        # Non-obvious custom/gateway model: default to image/video selectable so admin can enable if needed
+        # Non-obvious custom/gateway model: default to image selectable so admin can enable if needed
         media_type = "image"
         caps = ["text2image", "image_edit", "ecommerce"]
         aspect_ratios = ["1:1", "16:9", "9:16"]
         durations = []
-        protocol = "openai_images" if vendor == "openai" else ("gemini_imagen" if vendor == "google" else "dashscope_image_async")
+        protocol = "openai_images" if vendor == "openai" else ("imagen_predict" if vendor == "google" else "dashscope_image")
         recommended_media = False
 
+    detected_mask = infer_mask_edit_support(variant, model_id, media_type, caps, protocol)
     return {
         "id": model_id,
         "name": display_name or model_id,
@@ -165,7 +208,76 @@ def infer_model_meta(variant: Dict[str, Any], model_id: str, display_name: str =
         "durations": durations,
         "estimated_cost_usd": 0.0,
         "recommended_media": recommended_media,
+        "detected_mask_edit": detected_mask,
+        "supports_mask_edit": detected_mask,
     }
+
+
+def normalize_model_meta(variant: Dict[str, Any], raw_model: Dict[str, Any]) -> Dict[str, Any]:
+    """Ensure every persisted or submitted model entry has complete, crash-safe metadata."""
+    model_id = str(raw_model.get("id") or "").strip()
+    display_name = str(raw_model.get("name") or "").strip()
+    base = infer_model_meta(variant, model_id, display_name)
+
+    merged = dict(base)
+    for k, v in raw_model.items():
+        if v is not None:
+            merged[k] = v
+
+    # Normalize capabilities (fix legacy typo "image2video" -> "img2video")
+    raw_caps = merged.get("capabilities")
+    if isinstance(raw_caps, list):
+        clean_caps: List[str] = []
+        for c in raw_caps:
+            cs = str(c or "").strip()
+            if cs == "image2video":
+                cs = "img2video"
+            if cs and cs not in clean_caps:
+                clean_caps.append(cs)
+        merged["capabilities"] = clean_caps
+    else:
+        merged["capabilities"] = list(base.get("capabilities", []))
+
+    # Guarantee media_type even if omitted by older UI saves
+    media_type = str(raw_model.get("media_type") or "").strip().lower()
+    if media_type not in ("video", "image"):
+        caps_set = set(merged["capabilities"])
+        has_vid = bool(caps_set & VIDEO_CAPABILITIES)
+        has_img = bool(caps_set & IMAGE_CAPABILITIES)
+        if has_vid and not has_img:
+            media_type = "video"
+        elif has_img and not has_vid:
+            media_type = "image"
+        else:
+            media_type = base.get("media_type", "image")
+    merged["media_type"] = media_type
+
+    if not merged.get("name"):
+        merged["name"] = model_id
+    if not merged.get("protocol"):
+        merged["protocol"] = base.get("protocol")
+    if not isinstance(merged.get("aspect_ratios"), list) or not merged.get("aspect_ratios"):
+        merged["aspect_ratios"] = list(base.get("aspect_ratios", ["16:9", "9:16", "1:1"]))
+    if not isinstance(merged.get("durations"), list):
+        merged["durations"] = list(base.get("durations", [5] if media_type == "video" else []))
+    try:
+        merged["estimated_cost_usd"] = float(merged.get("estimated_cost_usd") or 0.0)
+    except (TypeError, ValueError):
+        merged["estimated_cost_usd"] = 0.0
+
+    detected_mask = infer_mask_edit_support(
+        variant,
+        model_id,
+        media_type,
+        merged["capabilities"],
+        str(merged.get("protocol") or ""),
+    )
+    merged["detected_mask_edit"] = detected_mask
+    if "supports_mask_edit" in raw_model and raw_model["supports_mask_edit"] is not None:
+        merged["supports_mask_edit"] = bool(raw_model["supports_mask_edit"])
+    else:
+        merged["supports_mask_edit"] = detected_mask
+    return merged
 
 
 def fetch_live_models_from_api(variant: Dict[str, Any], credentials: Dict[str, Any], timeout: int = 20) -> Dict[str, Any]:
@@ -278,15 +390,19 @@ def fetch_live_models_from_api(variant: Dict[str, Any], credentials: Dict[str, A
 
 
 def get_account_models_catalog(account: Dict[str, Any], variant: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Return persisted live-fetched models for an account (falling back to variant models only for legacy rows)."""
+    """Return persisted live-fetched models for an account, always normalized so required keys exist."""
     saved = account.get("models_catalog") or []
     if saved:
-        return [dict(m) for m in saved if isinstance(m, dict) and m.get("id")]
+        return [
+            normalize_model_meta(variant, m)
+            for m in saved
+            if isinstance(m, dict) and str(m.get("id") or "").strip()
+        ]
     # Legacy accounts created before live-fetch: infer from enabled_models or variant defaults
     enabled = account.get("enabled_models") or []
     if enabled:
         return [infer_model_meta(variant, mid) for mid in enabled]
-    return [dict(m) for m in variant.get("models", [])]
+    return [normalize_model_meta(variant, m) for m in variant.get("models", [])]
 
 
 def get_model_meta_for_account(account: Dict[str, Any], model_id: str) -> Optional[Dict[str, Any]]:
@@ -331,10 +447,12 @@ def filter_models_for_accounts(
                     "variant_id": variant["id"],
                     "variant_name": variant["name"],
                     "model_id": model["id"],
-                    "model_name": model["name"],
-                    "media_type": model["media_type"],
+                    "model_name": model.get("name") or model["id"],
+                    "media_type": model.get("media_type") or "image",
                     "protocol": model.get("protocol"),
                     "capabilities": caps,
+                    "supports_mask_edit": bool(model.get("supports_mask_edit", False)),
+                    "detected_mask_edit": bool(model.get("detected_mask_edit", False)),
                     "aspect_ratios": model.get("aspect_ratios", ["16:9", "9:16", "1:1"]),
                     "durations": model.get("durations", [5]),
                     "estimated_cost_usd": model.get("estimated_cost_usd", 0.0),

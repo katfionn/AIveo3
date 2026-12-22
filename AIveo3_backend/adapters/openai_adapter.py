@@ -96,6 +96,10 @@ class OpenAIProviderAdapter(BaseProviderAdapter):
                     opened.append(f)
                     field_name = "image[]" if len(req.reference_images) > 1 else "image"
                     files.append((field_name, (f"ref_{idx}.png", f, "image/png")))
+                if req.mask_image_path:
+                    mf = open(req.mask_image_path, "rb")
+                    opened.append(mf)
+                    files.append(("mask", ("mask.png", mf, "image/png")))
                 form_data = {
                     "model": req.model_id,
                     "prompt": req.prompt,

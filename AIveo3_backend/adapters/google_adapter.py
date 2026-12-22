@@ -251,10 +251,19 @@ class GoogleProviderAdapter(BaseProviderAdapter):
         url = provider_registry.resolve_endpoint(
             self.variant, self.credentials, "image_generate_gemini", model=req.model_id
         )
-        parts = [{"text": req.prompt}]
+        prompt_text = req.prompt
+        if req.mask_image_path:
+            prompt_text = (
+                "Apply the requested edit ONLY inside the white/highlighted region of the provided mask image, "
+                "keeping all unmasked areas of the original image unchanged. Edit instruction: " + req.prompt
+            )
+        parts = [{"text": prompt_text}]
         for img_path in req.reference_images[:4]:
             b64, mime = read_file_as_base64(img_path)
             parts.append({"inlineData": {"mimeType": mime, "data": b64}})
+        if req.mask_image_path:
+            mb64, mmime = read_file_as_base64(req.mask_image_path)
+            parts.append({"inlineData": {"mimeType": mmime, "data": mb64}})
 
         payload = {
             "contents": [{"role": "user", "parts": parts}],
