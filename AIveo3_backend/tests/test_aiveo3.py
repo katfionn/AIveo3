@@ -594,3 +594,89 @@ def test_v23_waterfall_display_prompt_separation_and_input_media(client):
     assert len(m0["input_media"]) == 1
     assert m0["input_media"][0]["id"] == prod_media_id
     assert m0["input_media"][0]["role_label"] == "产品主图"
+
+
+def test_models_api_handles_missing_media_type_and_mask_edit_toggle(client):
+    """Regression test: /api/models must never KeyError on missing media_type and must expose supports_mask_edit."""
+    admin_hdr = _login(client)
+    acc_id = client.post(
+        "/api/admin/accounts",
+        headers=admin_hdr,
+        json={
+            "name": "Custom Edited Provider",
+            "variant_id": "openai_official",
+            "credentials": {"api_key": "sk-mask-test"},
+            "enabled_models": ["gpt-image-1.5", "dall-e-3", "sora-2"],
+            "models_catalog": [
+                {
+                    "id": "gpt-image-1.5",
+                    "name": "GPT Image 1.5",
+                    "capabilities": ["text2image", "image_edit"],
+                    "estimated_cost_usd": 0.04,
+                },
+                {
+                    "id": "dall-e-3",
+                    "name": "DALL-E 3",
+                    "capabilities": ["text2image", "image_edit"],
+                    "estimated_cost_usd": 0.08,
+                },
+                {
+                    "id": "sora-2",
+                    "name": "Sora 2",
+                    "capabilities": ["text2video", "image2video"],
+                    "estimated_cost_usd": 0.25,
+                },
+            ],
+        },
+    ).get_json()["id"]
+
+    # Also simulate an older partial models_catalog row directly in DB (missing media_type completely)
+    import db, json
+    with db.db_session() as conn:
+        conn.execute(
+            "UPDATE provider_accounts SET models_catalog_json = ? WHERE id = ?",
+            (
+                json.dumps([
+                    {"id": "gpt-image-1.5", "name": "GPT Image 1.5", "capabilities": ["text2image", "image_edit"]},
+                    {"id": "dall-e-3", "name": "DALL-E 3", "capabilities": ["text2image", "image_edit"]},
+                    {"id": "sora-2", "name": "Sora 2", "capabilities": ["text2video", "image2video"]},
+                ]),
+                acc_id,
+            ),
+        )
+
+    # /api/models must succeed with 200 (no KeyError: 'media_type')
+    res_img = client.get("/api/models?capability=image_edit", headers=admin_hdr)
+    assert res_img.status_code == 200
+    img_models = {m["model_id"]: m for m in res_img.get_json()["models"]}
+    assert img_models["gpt-image-1.5"]["media_type"] == "image"
+    assert img_models["gpt-image-1.5"]["supports_mask_edit"] is True
+    assert img_models["gpt-image-1.5"]["detected_mask_edit"] is True
+    assert img_models["dall-e-3"]["supports_mask_edit"] is False
+    assert img_models["dall-e-3"]["detected_mask_edit"] is False
+
+    # Legacy "image2video" typo normalized to "img2video"
+    res_vid = client.get("/api/models?capability=img2video", headers=admin_hdr)
+    assert res_vid.status_code == 200
+    vid_models = {m["model_id"]: m for m in res_vid.get_json()["models"]}
+    assert "sora-2" in vid_models
+    assert vid_models["sora-2"]["media_type"] == "video"
+
+    # Admin manual toggle overrides supports_mask_edit (disable gpt-image-1.5, enable dall-e-3)
+    put_res = client.put(
+        f"/api/admin/accounts/{acc_id}",
+        headers=admin_hdr,
+        json={
+            "enabled_models": ["gpt-image-1.5", "dall-e-3"],
+            "models_catalog": [
+                {"id": "gpt-image-1.5", "name": "GPT Image 1.5", "capabilities": ["text2image", "image_edit"], "supports_mask_edit": False},
+                {"id": "dall-e-3", "name": "DALL-E 3", "capabilities": ["text2image", "image_edit"], "supports_mask_edit": True},
+            ],
+        },
+    )
+    assert put_res.status_code == 200
+    res_img2 = client.get("/api/models?capability=image_edit", headers=admin_hdr)
+    assert res_img2.status_code == 200
+    img_models2 = {m["model_id"]: m for m in res_img2.get_json()["models"]}
+    assert img_models2["gpt-image-1.5"]["supports_mask_edit"] is False
+    assert img_models2["dall-e-3"]["supports_mask_edit"] is True

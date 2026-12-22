@@ -477,29 +477,50 @@
         box.innerHTML = `<div class="muted-text" style="font-size:12px;padding:12px;">没有匹配「${esc(kw)}」的模型</div>`;
         return;
       }
+      // Safely sort selected models to the top for display only; always bind by m.id (never array index)
+      const sortedFiltered = [...filtered].sort((a, b) => {
+        const aSel = state.selectedModelIds.has(a.id) ? 0 : 1;
+        const bSel = state.selectedModelIds.has(b.id) ? 0 : 1;
+        return aSel - bSel;
+      });
       box.innerHTML = "";
-      filtered.forEach((m) => {
-        const checked = state.selectedModelIds.has(m.id);
-        const caps = (m.capabilities || [])
+      sortedFiltered.forEach((m) => {
+        const modelRef = state.fetchedModels.find((item) => item.id === m.id) || m;
+        const checked = state.selectedModelIds.has(modelRef.id);
+        const caps = (modelRef.capabilities || [])
           .slice(0, 4)
           .map((c) => `<span class="pill-badge" style="font-size:10px;padding:1px 6px;">${esc(CAP_LABELS[c] || c)}</span>`)
           .join("");
+        const maskBadge = (modelRef.capabilities || []).includes("image_edit")
+          ? `<button type="button" class="pe-mask-mini-btn ${modelRef.supports_mask_edit ? "active" : ""}" data-model-id="${esc(modelRef.id)}" title="${modelRef.detected_mask_edit ? "自动检测支持画笔编辑（点击可手动切换）" : "自动检测暂不支持画笔编辑（点击可手动开启）"}">🖌 ${modelRef.supports_mask_edit ? "画笔开" : "画笔关"}</button>`
+          : "";
         const lbl = document.createElement("label");
         lbl.className = `live-model-chip ${checked ? "selected" : ""}`;
+        lbl.dataset.modelId = modelRef.id;
         lbl.innerHTML = `
-          <input type="checkbox" class="model-check" value="${esc(m.id)}" ${checked ? "checked" : ""} />
+          <input type="checkbox" class="model-check" value="${esc(modelRef.id)}" ${checked ? "checked" : ""} />
           <div style="min-width:0;flex:1;">
-            <div class="live-model-id">${esc(m.id)}</div>
-            ${m.name && m.name !== m.id ? `<div class="muted-text" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(m.name)}</div>` : ""}
-            <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">${caps}</div>
+            <div class="live-model-id">${esc(modelRef.id)}</div>
+            ${modelRef.name && modelRef.name !== modelRef.id ? `<div class="muted-text" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(modelRef.name)}</div>` : ""}
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:4px;">${caps}${maskBadge}</div>
           </div>
         `;
         const cb = lbl.querySelector(".model-check");
         cb.onchange = () => {
-          if (cb.checked) state.selectedModelIds.add(m.id);
-          else state.selectedModelIds.delete(m.id);
-          lbl.classList.toggle("selected", cb.checked);
+          if (cb.checked) state.selectedModelIds.add(modelRef.id);
+          else state.selectedModelIds.delete(modelRef.id);
+          renderLiveModelsGrid();
         };
+        const maskBtn = lbl.querySelector(".pe-mask-mini-btn");
+        if (maskBtn) {
+          maskBtn.onclick = (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            modelRef.supports_mask_edit = !modelRef.supports_mask_edit;
+            maskBtn.classList.toggle("active", !!modelRef.supports_mask_edit);
+            maskBtn.textContent = modelRef.supports_mask_edit ? "🖌 画笔开" : "🖌 画笔关";
+          };
+        }
         box.appendChild(lbl);
       });
     };
@@ -607,7 +628,7 @@
         state.fetchedModels.unshift({
           id: mid,
           name: mid,
-          capabilities: ["text2video", "image2video", "text2image", "image_edit", "tvc", "ecommerce"],
+          capabilities: ["text2video", "img2video", "text2image", "image_edit", "tvc", "ecommerce"],
           recommended_media: true,
         });
       }
@@ -724,7 +745,14 @@
           catalogMap.set(m.id, {
             id: m.id,
             name: m.name || m.id,
-            capabilities: Array.isArray(m.capabilities) ? [...m.capabilities] : ["text2video", "image2video", "text2image", "image_edit"],
+            media_type: m.media_type || "",
+            protocol: m.protocol || "",
+            aspect_ratios: Array.isArray(m.aspect_ratios) ? [...m.aspect_ratios] : undefined,
+            durations: Array.isArray(m.durations) ? [...m.durations] : undefined,
+            recommended_media: m.recommended_media,
+            detected_mask_edit: !!m.detected_mask_edit,
+            supports_mask_edit: typeof m.supports_mask_edit === "boolean" ? m.supports_mask_edit : !!m.detected_mask_edit,
+            capabilities: Array.isArray(m.capabilities) ? [...m.capabilities] : ["text2video", "img2video", "text2image", "image_edit"],
             estimated_cost_usd: m.estimated_cost_usd ?? 0,
             enabled: enabledSet.has(m.id),
           });
@@ -735,7 +763,11 @@
           catalogMap.set(mid, {
             id: mid,
             name: mid,
-            capabilities: ["text2video", "image2video", "text2image", "image_edit", "tvc", "ecommerce"],
+            media_type: "",
+            protocol: "",
+            detected_mask_edit: false,
+            supports_mask_edit: false,
+            capabilities: ["text2video", "img2video", "text2image", "image_edit", "tvc", "ecommerce"],
             estimated_cost_usd: 0,
             enabled: true,
           });
@@ -974,7 +1006,7 @@
             <input id="pe-models-search" class="glass-input" style="max-width:220px;" value="${esc(state.editModelSearch)}" placeholder="搜索模型 ID 或别名..." />
             <button type="button" id="pe-select-all-btn" class="btn-ghost btn-xs">全选</button>
             <button type="button" id="pe-clear-all-btn" class="btn-ghost btn-xs">全部停用</button>
-            <span class="muted-text mono-num" style="font-size:12px;margin-left:auto;">已启用 ${enabledCount} / ${d.models.length}</span>
+            <span id="pe-enabled-counter" class="muted-text mono-num" style="font-size:12px;margin-left:auto;">已启用 ${enabledCount} / ${d.models.length}</span>
           </div>
 
           <div class="live-models-toolbar">
@@ -985,6 +1017,14 @@
           <div id="pe-models-list" class="pe-models-list"></div>
         </div>
       `;
+
+      const updateEnabledCounter = () => {
+        const cntEl = document.getElementById("pe-enabled-counter");
+        if (cntEl) {
+          const cnt = d.models.filter((item) => item.enabled).length;
+          cntEl.textContent = `已启用 ${cnt} / ${d.models.length}`;
+        }
+      };
 
       const renderModelCards = () => {
         const listEl = document.getElementById("pe-models-list");
@@ -1004,22 +1044,36 @@
           return;
         }
 
+        // Pin enabled models to top strictly for display while preserving original order inside each group;
+        // every mutation resolves by model.id so reordering never breaks any binding or upstream call.
+        const sortedVisible = [...visible].sort((a, b) => {
+          if (a.enabled === b.enabled) return 0;
+          return a.enabled ? -1 : 1;
+        });
+
         listEl.innerHTML = "";
-        visible.forEach((m) => {
+        sortedVisible.forEach((viewModel) => {
+          const modelId = viewModel.id;
+          const m = d.models.find((item) => item.id === modelId);
+          if (!m) return;
+          const hasImgEdit = (m.capabilities || []).includes("image_edit");
+          const detectedText = m.detected_mask_edit ? "检测：支持画笔" : "检测：不支持画笔";
           const card = document.createElement("div");
           card.className = `pe-model-card ${m.enabled ? "enabled" : ""}`;
+          card.dataset.modelId = modelId;
           card.innerHTML = `
             <div class="pe-model-top">
               <label class="checkbox-inline" style="flex:1;min-width:0;">
                 <input type="checkbox" class="pe-m-enable" ${m.enabled ? "checked" : ""} />
-                <strong class="mono-num" style="font-size:13px;overflow:hidden;text-overflow:ellipsis;">${esc(m.id)}</strong>
+                <strong class="mono-num" style="font-size:13px;overflow:hidden;text-overflow:ellipsis;">${esc(modelId)}</strong>
+                ${m.enabled ? `<span class="pe-pinned-tag">已启用置顶</span>` : ""}
               </label>
               <button type="button" class="btn-ghost btn-xs btn-danger pe-m-remove">移除</button>
             </div>
             <div class="pe-model-inputs">
               <div class="field-group">
                 <label style="font-size:11px;">显示别名</label>
-                <input type="text" class="glass-input pe-m-alias" value="${esc(m.name || m.id)}" placeholder="前端展示名称" />
+                <input type="text" class="glass-input pe-m-alias" value="${esc(m.name || modelId)}" placeholder="前端展示名称" />
               </div>
               <div class="field-group">
                 <label style="font-size:11px;">预估单次成本 (USD)</label>
@@ -1032,30 +1086,58 @@
                 return `<button type="button" class="pe-cap-chip ${active ? "active" : ""}" data-cap="${cap}">${esc(CAP_LABELS[cap])}</button>`;
               }).join("")}
             </div>
+            <div class="pe-mask-row ${hasImgEdit ? "" : "muted-mask-row"}">
+              <label class="checkbox-inline pe-mask-toggle-label">
+                <input type="checkbox" class="pe-m-mask-toggle" ${m.supports_mask_edit ? "checked" : ""} ${hasImgEdit ? "" : "disabled"} />
+                <span>🖌 允许画笔编辑（局部蒙版重绘）</span>
+              </label>
+              <span class="pe-mask-detect-badge ${m.detected_mask_edit ? "supported" : "unsupported"}">${detectedText}</span>
+            </div>
           `;
 
           const enCb = card.querySelector(".pe-m-enable");
           enCb.onchange = () => {
-            m.enabled = enCb.checked;
-            card.classList.toggle("enabled", m.enabled);
+            const target = d.models.find((item) => item.id === modelId);
+            if (!target) return;
+            target.enabled = enCb.checked;
+            updateEnabledCounter();
+            renderModelCards();
           };
           card.querySelector(".pe-m-alias").oninput = (ev) => {
-            m.name = ev.target.value;
+            const target = d.models.find((item) => item.id === modelId);
+            if (target) target.name = ev.target.value;
           };
           card.querySelector(".pe-m-cost").oninput = (ev) => {
-            m.estimated_cost_usd = parseFloat(ev.target.value || "0") || 0;
+            const target = d.models.find((item) => item.id === modelId);
+            if (target) target.estimated_cost_usd = parseFloat(ev.target.value || "0") || 0;
+          };
+          const maskCb = card.querySelector(".pe-m-mask-toggle");
+          maskCb.onchange = () => {
+            const target = d.models.find((item) => item.id === modelId);
+            if (target) target.supports_mask_edit = maskCb.checked;
           };
           card.querySelectorAll(".pe-cap-chip").forEach((chip) => {
             chip.onclick = () => {
+              const target = d.models.find((item) => item.id === modelId);
+              if (!target) return;
               const cap = chip.dataset.cap;
-              const idx = m.capabilities.indexOf(cap);
-              if (idx >= 0) m.capabilities.splice(idx, 1);
-              else m.capabilities.push(cap);
+              const idx = target.capabilities.indexOf(cap);
+              if (idx >= 0) target.capabilities.splice(idx, 1);
+              else target.capabilities.push(cap);
               chip.classList.toggle("active", idx < 0);
+              if (cap === "image_edit") {
+                const nowHas = target.capabilities.includes("image_edit");
+                maskCb.disabled = !nowHas;
+                if (!nowHas) {
+                  target.supports_mask_edit = false;
+                  maskCb.checked = false;
+                }
+                card.querySelector(".pe-mask-row").classList.toggle("muted-mask-row", !nowHas);
+              }
             };
           });
           card.querySelector(".pe-m-remove").onclick = () => {
-            d.models = d.models.filter((item) => item.id !== m.id);
+            d.models = d.models.filter((item) => item.id !== modelId);
             renderProviderEditModalBody();
           };
           listEl.appendChild(card);
@@ -1087,7 +1169,7 @@
           d.models.unshift({
             id: mid,
             name: mid,
-            capabilities: ["text2video", "image2video", "text2image", "image_edit", "tvc", "ecommerce"],
+            capabilities: ["text2video", "img2video", "text2image", "image_edit", "tvc", "ecommerce"],
             estimated_cost_usd: 0,
             enabled: true,
           });
@@ -1111,10 +1193,22 @@
                 d.models.push({
                   id: rm.id,
                   name: rm.name || rm.id,
+                  media_type: rm.media_type || "",
+                  protocol: rm.protocol || "",
+                  aspect_ratios: rm.aspect_ratios,
+                  durations: rm.durations,
+                  recommended_media: rm.recommended_media,
+                  detected_mask_edit: !!rm.detected_mask_edit,
+                  supports_mask_edit: typeof rm.supports_mask_edit === "boolean" ? rm.supports_mask_edit : !!rm.detected_mask_edit,
                   capabilities: Array.isArray(rm.capabilities) ? rm.capabilities : ["text2image"],
                   estimated_cost_usd: rm.estimated_cost_usd ?? 0,
                   enabled: !!rm.recommended_media,
                 });
+              } else {
+                const ex = byId.get(rm.id);
+                if (!ex.media_type && rm.media_type) ex.media_type = rm.media_type;
+                if (!ex.protocol && rm.protocol) ex.protocol = rm.protocol;
+                if (typeof rm.detected_mask_edit === "boolean") ex.detected_mask_edit = rm.detected_mask_edit;
               }
             });
             toast(`✓ 已合并 ${(res.models || []).length} 个实时接口模型`);
@@ -1163,6 +1257,13 @@
     const models_catalog = d.models.map((m) => ({
       id: m.id,
       name: (m.name || m.id).trim() || m.id,
+      media_type: m.media_type || undefined,
+      protocol: m.protocol || undefined,
+      aspect_ratios: m.aspect_ratios,
+      durations: m.durations,
+      recommended_media: m.recommended_media,
+      supports_mask_edit: !!m.supports_mask_edit,
+      detected_mask_edit: !!m.detected_mask_edit,
       capabilities: m.capabilities || [],
       estimated_cost_usd: Number(m.estimated_cost_usd || 0),
     }));
