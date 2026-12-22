@@ -263,7 +263,7 @@
     const dock = document.getElementById("morph-composer");
     if (!dock) return;
     const h = Math.ceil(dock.getBoundingClientRect().height || 88);
-    const clearance = h + 44;
+    const clearance = h + 62;
     document.documentElement.style.setProperty("--composer-clearance", `${clearance}px`);
   }
 
@@ -326,7 +326,7 @@
   }
 
   function collapseComposer() {
-    if (isMobileViewport()) return;
+    // Mobile also supports Stitch floating pill-to-expand
     if (state.composerIdleTimer) clearTimeout(state.composerIdleTimer);
     const dock = document.getElementById("morph-composer");
     const shell = document.getElementById("composer-shell");
@@ -477,6 +477,8 @@
       });
     }
     if (window.AIVeo3UI) window.AIVeo3UI.syncSelect(sel);
+    sel.onchange = () => updateBrushSupportBanner();
+    updateBrushSupportBanner();
   }
 
   function renderUploadField(key, label, required, accept = "image/*", prefilledMedia = null) {
@@ -523,6 +525,10 @@
           }
           if (nameEl) {
             nameEl.textContent = `${media.filename} (${media.storage_type === "webdav" ? "WebDAV" : "本地"})`;
+          }
+          if (key === "source_media_id" && state.mode === "image_edit") {
+            delete state.uploadedAssets.mask_media_id;
+            updateBrushSupportBanner();
           }
           toast("素材上传成功");
         } catch (err) {
@@ -689,8 +695,19 @@
           ${renderUploadField("source_media_id", "待编辑源图片（可从对话流一键带入）", true, "image/*", state.editTargetMedia)}
           ${renderUploadField("extra_ref_image", "融合参考图 (可选)", false, "image/*")}
         </div>
+        <div id="brush-edit-bar" class="brush-edit-bar">
+          <div class="brush-edit-info">
+            <span id="brush-support-pill" class="brush-support-pill">检测模型画笔能力中...</span>
+            <span id="brush-mask-status" class="muted-text" style="font-size:11.5px;">未绘制局部蒙版（默认整图编辑）</span>
+          </div>
+          <div class="brush-edit-actions">
+            <img id="brush-mask-thumb" class="brush-mask-thumb hidden" alt="画笔蒙版预览" />
+            <button type="button" id="open-brush-editor-btn" class="btn-ghost btn-sm brush-open-btn">🖌 画笔编辑</button>
+            <button type="button" id="clear-brush-mask-btn" class="btn-ghost btn-xs hidden">清除蒙版</button>
+          </div>
+        </div>
         <div class="field-group">
-          <textarea name="prompt" class="glass-textarea" placeholder="输入图片编辑指令，例如：替换为极简玻璃幕墙咖啡馆背景，保留人物与服饰一致..." required></textarea>
+          <textarea name="prompt" class="glass-textarea" placeholder="输入图片编辑指令，例如：将涂抹区域替换为极简玻璃幕墙咖啡馆背景，保留人物与服饰一致..." required></textarea>
         </div>
         <select name="aspect_ratio" class="glass-select">
           <option value="1:1">1:1 方形</option>
@@ -701,6 +718,17 @@
         </select>
       `;
       bindUploadInputs();
+      const openBrushBtn = document.getElementById("open-brush-editor-btn");
+      if (openBrushBtn) openBrushBtn.onclick = openMaskEditor;
+      const clearBrushBtn = document.getElementById("clear-brush-mask-btn");
+      if (clearBrushBtn) {
+        clearBrushBtn.onclick = () => {
+          delete state.uploadedAssets.mask_media_id;
+          updateBrushSupportBanner();
+          toast("已清除画笔蒙版");
+        };
+      }
+      updateBrushSupportBanner();
       return;
     }
 
@@ -787,6 +815,9 @@
       payload.last_frame_media_id = state.uploadedAssets.last_frame_media_id?.id || null;
     } else if (state.mode === "image_edit") {
       payload.source_media_id = state.uploadedAssets.source_media_id?.id || "";
+      if (state.uploadedAssets.mask_media_id?.id) {
+        payload.mask_media_id = state.uploadedAssets.mask_media_id.id;
+      }
       if (state.uploadedAssets.extra_ref_image?.id) {
         payload.reference_media_ids.push(state.uploadedAssets.extra_ref_image.id);
       }
@@ -812,7 +843,7 @@
       if (ta) ta.value = "";
       const qi = document.getElementById("composer-quick-input");
       if (qi) qi.value = "";
-      if (!isMobileViewport() && state.mode !== "tvc" && state.mode !== "ecommerce") {
+      if (state.mode !== "tvc" && state.mode !== "ecommerce") {
         collapseComposer();
       }
       await loadSessions();
@@ -1383,6 +1414,290 @@
     document.getElementById("media-modal").classList.add("hidden");
     document.getElementById("modal-media-body").innerHTML = "";
     state.lightboxMedia = null;
+  }
+
+
+  /* ================================================================
+     Stitch-Style Brush Mask Editor (Image Edit Local Inpainting)
+     ================================================================ */
+  const maskEditor = {
+    tool: "brush",
+    brushSize: 34,
+    drawing: false,
+    lastPt: null,
+    undoStack: [],
+    naturalW: 1024,
+    naturalH: 1024,
+    initialized: false,
+  };
+
+  function getSelectedModelObject() {
+    const sel = document.getElementById("model-select");
+    if (!sel || !sel.value || !sel.value.includes("::")) return null;
+    const [accId, modId] = sel.value.split("::");
+    return (state.models || []).find((m) => m.account_id === accId && m.model_id === modId) || null;
+  }
+
+  function updateBrushSupportBanner() {
+    const pill = document.getElementById("brush-support-pill");
+    const statusEl = document.getElementById("brush-mask-status");
+    const openBtn = document.getElementById("open-brush-editor-btn");
+    const clearBtn = document.getElementById("clear-brush-mask-btn");
+    const thumb = document.getElementById("brush-mask-thumb");
+    if (!pill || !openBtn) return;
+
+    const model = getSelectedModelObject();
+    const supported = !model || !!model.supports_mask_edit;
+    if (!model) {
+      pill.textContent = "未选择模型";
+      pill.className = "brush-support-pill";
+    } else if (supported) {
+      pill.textContent = "✓ 支持画笔局部编辑";
+      pill.className = "brush-support-pill supported";
+    } else {
+      pill.textContent = "⚠ 当前模型未开启画笔编辑";
+      pill.className = "brush-support-pill unsupported";
+    }
+    openBtn.disabled = !supported;
+    openBtn.title = supported ? "使用画笔涂抹需要局部重绘的区域" : "当前模型未启用画笔编辑，可在管理后台开启";
+
+    const maskAsset = state.uploadedAssets.mask_media_id;
+    if (maskAsset && supported) {
+      if (statusEl) statusEl.textContent = "已应用画笔蒙版（仅重绘涂抹区域）";
+      if (clearBtn) clearBtn.classList.remove("hidden");
+      if (thumb) {
+        thumb.src = mediaUrlWithAuth(maskAsset.thumb_url || maskAsset.file_url);
+        thumb.classList.remove("hidden");
+      }
+    } else {
+      if (statusEl) {
+        statusEl.textContent = supported
+          ? (state.uploadedAssets.source_media_id ? "点击右侧「画笔编辑」涂抹局部重绘区域" : "请先上传待编辑源图片，再使用画笔涂抹")
+          : "可在后台 → 服务商与模型配置中开启该模型的画笔编辑";
+      }
+      if (clearBtn) clearBtn.classList.add("hidden");
+      if (thumb) thumb.classList.add("hidden");
+    }
+  }
+
+  function bindMaskEditorEventsOnce() {
+    if (maskEditor.initialized) return;
+    maskEditor.initialized = true;
+
+    const modal = document.getElementById("mask-editor-modal");
+    const closeBtn = document.getElementById("mask-editor-close-btn");
+    const brushBtn = document.getElementById("mask-tool-brush");
+    const eraserBtn = document.getElementById("mask-tool-eraser");
+    const sizeSlider = document.getElementById("mask-brush-size");
+    const sizeVal = document.getElementById("mask-brush-size-val");
+    const undoBtn = document.getElementById("mask-undo-btn");
+    const clearBtn = document.getElementById("mask-clear-btn");
+    const applyBtn = document.getElementById("mask-apply-btn");
+    const drawCanvas = document.getElementById("mask-draw-canvas");
+    if (!modal || !drawCanvas) return;
+
+    const closeMaskModal = () => modal.classList.add("hidden");
+    if (closeBtn) closeBtn.onclick = closeMaskModal;
+    modal.onclick = (e) => {
+      if (e.target === modal) closeMaskModal();
+    };
+
+    const setTool = (t) => {
+      maskEditor.tool = t;
+      brushBtn?.classList.toggle("active", t === "brush");
+      eraserBtn?.classList.toggle("active", t === "eraser");
+    };
+    if (brushBtn) brushBtn.onclick = () => setTool("brush");
+    if (eraserBtn) eraserBtn.onclick = () => setTool("eraser");
+
+    if (sizeSlider) {
+      sizeSlider.oninput = () => {
+        maskEditor.brushSize = parseInt(sizeSlider.value, 10) || 34;
+        if (sizeVal) sizeVal.textContent = `${maskEditor.brushSize}px`;
+      };
+    }
+
+    const pushUndo = () => {
+      const ctx = drawCanvas.getContext("2d");
+      if (!ctx) return;
+      try {
+        maskEditor.undoStack.push(ctx.getImageData(0, 0, drawCanvas.width, drawCanvas.height));
+        if (maskEditor.undoStack.length > 25) maskEditor.undoStack.shift();
+      } catch (_e) {}
+    };
+
+    if (undoBtn) {
+      undoBtn.onclick = () => {
+        const ctx = drawCanvas.getContext("2d");
+        if (!ctx || !maskEditor.undoStack.length) return;
+        const prev = maskEditor.undoStack.pop();
+        ctx.putImageData(prev, 0, 0);
+      };
+    }
+    if (clearBtn) {
+      clearBtn.onclick = () => {
+        pushUndo();
+        const ctx = drawCanvas.getContext("2d");
+        ctx?.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+      };
+    }
+
+    const getCanvasPoint = (ev) => {
+      const rect = drawCanvas.getBoundingClientRect();
+      const scaleX = drawCanvas.width / Math.max(1, rect.width);
+      const scaleY = drawCanvas.height / Math.max(1, rect.height);
+      return {
+        x: (ev.clientX - rect.left) * scaleX,
+        y: (ev.clientY - rect.top) * scaleY,
+        scale: (scaleX + scaleY) * 0.5,
+      };
+    };
+
+    const paintSegment = (from, to, scale) => {
+      const ctx = drawCanvas.getContext("2d");
+      if (!ctx) return;
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.lineWidth = Math.max(4, maskEditor.brushSize * scale);
+      if (maskEditor.tool === "eraser") {
+        ctx.globalCompositeOperation = "destination-out";
+        ctx.strokeStyle = "rgba(0,0,0,1)";
+      } else {
+        ctx.globalCompositeOperation = "source-over";
+        ctx.strokeStyle = "rgba(96, 165, 250, 0.72)";
+      }
+      ctx.beginPath();
+      ctx.moveTo(from.x, from.y);
+      ctx.lineTo(to.x, to.y);
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    drawCanvas.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      drawCanvas.setPointerCapture(ev.pointerId);
+      pushUndo();
+      maskEditor.drawing = true;
+      const pt = getCanvasPoint(ev);
+      maskEditor.lastPt = pt;
+      paintSegment(pt, { x: pt.x + 0.1, y: pt.y + 0.1 }, pt.scale);
+    });
+    drawCanvas.addEventListener("pointermove", (ev) => {
+      if (!maskEditor.drawing || !maskEditor.lastPt) return;
+      ev.preventDefault();
+      const pt = getCanvasPoint(ev);
+      paintSegment(maskEditor.lastPt, pt, pt.scale);
+      maskEditor.lastPt = pt;
+    });
+    const endStroke = () => {
+      maskEditor.drawing = false;
+      maskEditor.lastPt = null;
+    };
+    drawCanvas.addEventListener("pointerup", endStroke);
+    drawCanvas.addEventListener("pointercancel", endStroke);
+
+    if (applyBtn) {
+      applyBtn.onclick = async () => {
+        const ctx = drawCanvas.getContext("2d");
+        if (!ctx) return;
+        const srcData = ctx.getImageData(0, 0, drawCanvas.width, drawCanvas.height);
+        let hasPainted = false;
+        for (let i = 3; i < srcData.data.length; i += 4) {
+          if (srcData.data[i] > 10) {
+            hasPainted = true;
+            break;
+          }
+        }
+        if (!hasPainted) {
+          toast("请先用画笔涂抹需要重绘的区域", true);
+          return;
+        }
+        applyBtn.disabled = true;
+        applyBtn.textContent = "上传蒙版中...";
+        try {
+          // Export standard inpainting mask PNG at natural resolution:
+          // Painted region -> pure white (255,255,255,255), unmasked -> pure black (0,0,0,255)
+          const outCanvas = document.createElement("canvas");
+          outCanvas.width = maskEditor.naturalW;
+          outCanvas.height = maskEditor.naturalH;
+          const octx = outCanvas.getContext("2d");
+          octx.fillStyle = "#000000";
+          octx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+
+          const maskTmp = document.createElement("canvas");
+          maskTmp.width = drawCanvas.width;
+          maskTmp.height = drawCanvas.height;
+          const tctx = maskTmp.getContext("2d");
+          const bin = tctx.createImageData(drawCanvas.width, drawCanvas.height);
+          for (let i = 0; i < srcData.data.length; i += 4) {
+            const on = srcData.data[i + 3] > 10;
+            bin.data[i] = on ? 255 : 0;
+            bin.data[i + 1] = on ? 255 : 0;
+            bin.data[i + 2] = on ? 255 : 0;
+            bin.data[i + 3] = on ? 255 : 0;
+          }
+          tctx.putImageData(bin, 0, 0);
+          octx.drawImage(maskTmp, 0, 0, outCanvas.width, outCanvas.height);
+
+          const blob = await new Promise((resolve) => outCanvas.toBlob(resolve, "image/png"));
+          const maskFile = new File([blob], `brush_mask_${Date.now()}.png`, { type: "image/png" });
+          const uploaded = await uploadFile(maskFile, state.activeSessionId || "");
+          state.uploadedAssets.mask_media_id = uploaded;
+          updateBrushSupportBanner();
+          closeMaskModal();
+          toast("✓ 画笔蒙版已应用");
+        } catch (err) {
+          toast(err.message || "蒙版上传失败", true);
+        } finally {
+          applyBtn.disabled = false;
+          applyBtn.textContent = "✓ 应用画笔蒙版";
+        }
+      };
+    }
+  }
+
+  function openMaskEditor() {
+    const src = state.uploadedAssets.source_media_id;
+    if (!src) {
+      toast("请先上传待编辑源图片，再打开画笔编辑", true);
+      return;
+    }
+    const model = getSelectedModelObject();
+    if (model && !model.supports_mask_edit) {
+      toast("当前所选模型未开启画笔编辑，请切换模型或在管理后台开启", true);
+      return;
+    }
+    bindMaskEditorEventsOnce();
+    const modal = document.getElementById("mask-editor-modal");
+    const bgCanvas = document.getElementById("mask-bg-canvas");
+    const drawCanvas = document.getElementById("mask-draw-canvas");
+    if (!modal || !bgCanvas || !drawCanvas) return;
+
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      maskEditor.naturalW = img.naturalWidth || 1024;
+      maskEditor.naturalH = img.naturalHeight || 1024;
+      const maxW = Math.min(820, window.innerWidth - 64);
+      const maxH = Math.min(540, window.innerHeight - 240);
+      const ratio = Math.min(maxW / maskEditor.naturalW, maxH / maskEditor.naturalH, 1);
+      const cw = Math.max(240, Math.round(maskEditor.naturalW * ratio));
+      const ch = Math.max(180, Math.round(maskEditor.naturalH * ratio));
+      bgCanvas.width = cw;
+      bgCanvas.height = ch;
+      drawCanvas.width = cw;
+      drawCanvas.height = ch;
+      const bgCtx = bgCanvas.getContext("2d");
+      bgCtx.clearRect(0, 0, cw, ch);
+      bgCtx.drawImage(img, 0, 0, cw, ch);
+      const drawCtx = drawCanvas.getContext("2d");
+      drawCtx.clearRect(0, 0, cw, ch);
+      maskEditor.undoStack = [];
+      modal.classList.remove("hidden");
+    };
+    img.onerror = () => toast("无法加载源图片用于画笔编辑", true);
+    img.src = mediaUrlWithAuth(src.file_url || src.thumb_url);
   }
 
   window.AIVeo3Studio = { init, switchMode, loadPortfolio, openLightbox, closeDrawer, openHistoryModal, closeHistoryModal, scrollToLatest };
