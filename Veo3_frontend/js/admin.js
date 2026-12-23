@@ -519,7 +519,7 @@
           .map((c) => `<span class="pill-badge" style="font-size:10px;padding:1px 6px;">${esc(CAP_LABELS[c] || c)}</span>`)
           .join("");
         const maskBadge = (modelRef.capabilities || []).includes("image_edit")
-          ? `<button type="button" class="pe-mask-mini-btn ${modelRef.supports_mask_edit ? "active" : ""}" data-model-id="${esc(modelRef.id)}" title="${modelRef.detected_mask_edit ? "自动检测支持画笔编辑（点击可手动切换）" : "自动检测暂不支持画笔编辑（点击可手动开启）"}">🖌 ${modelRef.supports_mask_edit ? "画笔开" : "画笔关"}</button>`
+          ? `<button type="button" class="pe-mask-mini-btn ${modelRef.supports_mask_edit ? "active" : ""}" data-model-id="${esc(modelRef.id)}" title="${modelRef.detected_mask_edit ? "自动检测支持画笔编辑（点击可手动切换）" : "自动检测暂不支持画笔编辑（点击可手动开启）"}">${modelRef.supports_mask_edit ? "画布开" : "画布关"}</button>`
           : "";
         const lbl = document.createElement("label");
         lbl.className = `live-model-chip ${checked ? "selected" : ""}`;
@@ -545,7 +545,7 @@
             ev.stopPropagation();
             modelRef.supports_mask_edit = !modelRef.supports_mask_edit;
             maskBtn.classList.toggle("active", !!modelRef.supports_mask_edit);
-            maskBtn.textContent = modelRef.supports_mask_edit ? "🖌 画笔开" : "🖌 画笔关";
+            maskBtn.textContent = modelRef.supports_mask_edit ? "画布开" : "画布关";
           };
         }
         box.appendChild(lbl);
@@ -611,19 +611,19 @@
           body: JSON.stringify({ variant_id, credentials }),
         });
         if (!res.ok) {
-          statusEl.innerHTML = `<span style="color:#fca5a5;">✗ ${esc(res.message || "实时拉取失败")}</span>`;
+          statusEl.innerHTML = `<span style="color:#fca5a5;">${esc(res.message || "实时拉取失败")}</span>`;
           toast(res.message || "拉取模型失败", true);
         } else {
           state.fetchedModels = res.models || [];
           const rec = state.fetchedModels.filter((m) => m.recommended_media);
           const defaults = rec.length ? rec : state.fetchedModels;
           state.selectedModelIds = new Set(defaults.map((m) => m.id));
-          statusEl.innerHTML = `<span style="color:#86efac;">✓ ${esc(res.message || `已拉取 ${state.fetchedModels.length} 个模型`)}（${res.latency_ms || 0} ms，已默认勾选 ${state.selectedModelIds.size} 个）</span>`;
+          statusEl.innerHTML = `<span style="color:#86efac;">${esc(res.message || `已拉取 ${state.fetchedModels.length} 个模型`)}（${res.latency_ms || 0} ms，已默认勾选 ${state.selectedModelIds.size} 个）</span>`;
           renderLiveModelsGrid();
           toast(`成功获取 ${state.fetchedModels.length} 个实时模型`);
         }
       } catch (err) {
-        statusEl.innerHTML = `<span style="color:#fca5a5;">✗ ${esc(err.message)}</span>`;
+        statusEl.innerHTML = `<span style="color:#fca5a5;">${esc(err.message)}</span>`;
         toast(err.message, true);
       } finally {
         btn.disabled = false;
@@ -722,10 +722,10 @@
           try {
             const res = await request(`/api/admin/accounts/${acc.id}/sync-models`, { method: "POST" });
             if (res.ok) {
-              toast(`✓ 已同步 ${(res.models || []).length} 个模型（启用 ${(res.enabled_models || []).length} 个）`);
+              toast(`已同步 ${(res.models || []).length} 个模型（启用 ${(res.enabled_models || []).length} 个）`);
               invalidateCache("/api/admin/accounts"); invalidateCache("/api/models"); await renderProvidersTab();
             } else {
-              toast(`✗ ${res.message || "同步模型失败"}`, true);
+              toast(`${res.message || "同步模型失败"}`, true);
             }
           } catch (err) {
             toast(err.message, true);
@@ -737,7 +737,7 @@
         tr.querySelector(".test-btn").onclick = async () => {
           toast("正在测试接口连通性...");
           const res = await request(`/api/admin/accounts/${acc.id}/test`, { method: "POST" });
-          toast(res.ok ? `✓ ${res.message} (${res.latency_ms}ms)` : `✗ ${res.message}`, !res.ok);
+          toast(res.ok ? `${res.message} (${res.latency_ms}ms)` : `${res.message}`, !res.ok);
         };
         tr.querySelector(".toggle-btn").onclick = async () => {
           await request(`/api/admin/accounts/${acc.id}`, {
@@ -1116,7 +1116,7 @@
             <div class="pe-mask-row ${hasImgEdit ? "" : "muted-mask-row"}">
               <label class="checkbox-inline pe-mask-toggle-label">
                 <input type="checkbox" class="pe-m-mask-toggle" ${m.supports_mask_edit ? "checked" : ""} ${hasImgEdit ? "" : "disabled"} />
-                <span>🖌 允许画笔编辑（局部蒙版重绘）</span>
+                <span>允许画布编辑（局部蒙版重绘）</span>
               </label>
               <span class="pe-mask-detect-badge ${m.detected_mask_edit ? "supported" : "unsupported"}">${detectedText}</span>
             </div>
@@ -1238,7 +1238,7 @@
                 if (typeof rm.detected_mask_edit === "boolean") ex.detected_mask_edit = rm.detected_mask_edit;
               }
             });
-            toast(`✓ 已合并 ${(res.models || []).length} 个实时接口模型`);
+            toast(`已合并 ${(res.models || []).length} 个实时接口模型`);
             renderProviderEditModalBody();
           }
         } catch (err) {
@@ -1326,16 +1326,16 @@
       });
       if (statusEl) {
         statusEl.innerHTML = res.ok
-          ? `<span style="color:#86efac;">✓ ${esc(res.message)} (${res.latency_ms} ms)</span>`
-          : `<span style="color:#fca5a5;">✗ ${esc(res.message || "连通性测试失败")}</span>`;
+          ? `<span style="color:#86efac;">${esc(res.message)} (${res.latency_ms} ms)</span>`
+          : `<span style="color:#fca5a5;">${esc(res.message || "连通性测试失败")}</span>`;
       }
-      toast(res.ok ? `✓ ${res.message} (${res.latency_ms}ms)` : `✗ ${res.message}`, !res.ok);
+      toast(res.ok ? `${res.message} (${res.latency_ms}ms)` : `${res.message}`, !res.ok);
     } catch (err) {
-      if (statusEl) statusEl.innerHTML = `<span style="color:#fca5a5;">✗ ${esc(err.message)}</span>`;
+      if (statusEl) statusEl.innerHTML = `<span style="color:#fca5a5;">${esc(err.message)}</span>`;
       toast(err.message, true);
     } finally {
       btn.disabled = false;
-      btn.textContent = "⚡ 测试连通性";
+      btn.innerHTML = `${window.AIVeo3Icons ? window.AIVeo3Icons.svg("bolt", "ui-ico-sm") : ""}<span>测试连通性</span>`;
     }
   }
 
@@ -1547,7 +1547,7 @@
     };
     document.getElementById("wd-test-btn").onclick = async () => {
       const res = await request("/api/admin/settings/webdav/test", { method: "POST" });
-      toast(res.ok ? `✓ ${res.message}` : `✗ ${res.message}`, !res.ok);
+      toast(res.ok ? `${res.message}` : `${res.message}`, !res.ok);
     };
   }
 
