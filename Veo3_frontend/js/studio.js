@@ -1,12 +1,15 @@
-/* AIVeo3 Creative Studio v2.4.0 — Progressive Disclosure Composer, Obsidian Color Palette, SWR Zero-Flash Waterfall & Mask Studio */
+/* AIVeo3 Creative Studio v2.5.0 — Viewport-Pinned Composer, Visual Creative Templates, Aspect-Accurate Waterfall & Bespoke SVG Icons */
 
 (function () {
   const { request, cachedRequest, getCached, invalidateCache, uploadFile, toast, mediaUrlWithAuth } = window.AIVeo3API;
 
+  function ico(name, cls = "") {
+    return window.AIVeo3Icons ? window.AIVeo3Icons.svg(name, cls) : "";
+  }
+
   const CAP_GROUPS = {
     video: ["text2video", "img2video", "video_edit"],
     image: ["text2image", "image_edit"],
-    commercial: ["tvc", "ecommerce"],
   };
 
   const MODE_HINTS = {
@@ -14,9 +17,9 @@
     img2video: "首帧参考图驱动视频生成",
     video_edit: "源视频续写、首尾帧过渡或重绘",
     text2image: "文生高清图像与调色控制",
-    image_edit: "原图修改、风格重构与画笔局部重绘",
-    tvc: "TVC 广告结构化分镜制片",
-    ecommerce: "全球电商多平台与跨文化合规主图",
+    image_edit: "原图修改、风格重构与局部重绘",
+    tvc: "视频创作模板",
+    ecommerce: "图片创作模板",
   };
 
   const MODE_LABELS = {
@@ -25,25 +28,182 @@
     video_edit: "视频编辑",
     text2image: "文生图",
     image_edit: "图片编辑",
-    tvc: "TVC 广告制片",
-    ecommerce: "全球电商产品图",
+    tvc: "视频模板",
+    ecommerce: "图片模板",
   };
 
   const STRUCTURED_FIELD_LABELS = {
     product_name: "产品名称",
     core_selling_points: "核心卖点",
-    style_tone: "广告风格",
+    style_tone: "视觉风格",
     aspect_ratio: "画幅比例",
     camera_rhythm: "镜头节奏",
     voice_tone: "音色/旁白",
     usage_scenario: "使用场景",
     brand_slogan: "品牌 Slogan",
-    platform_id: "目标平台",
+    platform_id: "适用规格",
     market_id: "目标市场",
     visual_style: "视觉风格",
     copy_highlights: "重点说明",
     forbidden_elements: "禁用元素",
   };
+
+  /* Visual Creative Templates (Video -> tvc, Image -> ecommerce) */
+  const VIDEO_TEMPLATES = [
+    {
+      id: "vid-luxury-hero",
+      group: "video",
+      mode: "tvc",
+      name: "高端奢华质感",
+      desc: "电影级高光慢推，突出金属、玻璃与奢品工艺质感",
+      cover: "/assets/templates/vid_luxury_169.svg",
+      aspect_ratio: "16:9",
+      duration_sec: 5,
+      style_tone: "luxury",
+      camera_rhythm: "hero_reveal",
+      tags: ["16:9", "5s", "奢华光影"],
+    },
+    {
+      id: "vid-tech-minimal",
+      group: "video",
+      mode: "tvc",
+      name: "科技极简未来",
+      desc: "冷调纯色空间与微距特写，展现精密硬件与工业设计",
+      cover: "/assets/templates/vid_tech_169.svg",
+      aspect_ratio: "16:9",
+      duration_sec: 5,
+      style_tone: "tech_minimal",
+      camera_rhythm: "macro_showcase",
+      tags: ["16:9", "5s", "微距特写"],
+    },
+    {
+      id: "vid-warm-lifestyle",
+      group: "video",
+      mode: "tvc",
+      name: "温暖生活叙事",
+      desc: "自然晨光与日常使用故事线，适合竖屏短视频种草",
+      cover: "/assets/templates/vid_warm_916.svg",
+      aspect_ratio: "9:16",
+      duration_sec: 6,
+      style_tone: "warm_lifestyle",
+      camera_rhythm: "lifestyle_arc",
+      tags: ["9:16", "6s", "生活叙事"],
+    },
+    {
+      id: "vid-trend-social",
+      group: "video",
+      mode: "tvc",
+      name: "活力潮流快剪",
+      desc: "高饱和霓虹节奏快切，快速抓住信息流前 3 秒注意力",
+      cover: "/assets/templates/vid_trend_916.svg",
+      aspect_ratio: "9:16",
+      duration_sec: 5,
+      style_tone: "energetic_trend",
+      camera_rhythm: "fast_social",
+      tags: ["9:16", "5s", "节奏快剪"],
+    },
+    {
+      id: "vid-oriental-zen",
+      group: "video",
+      mode: "tvc",
+      name: "新中式雅致",
+      desc: "温润留白与东方意境光影，适合茶饮、香氛与国风好物",
+      cover: "/assets/templates/vid_zen_169.svg",
+      aspect_ratio: "16:9",
+      duration_sec: 6,
+      style_tone: "oriental_zen",
+      camera_rhythm: "hero_reveal",
+      tags: ["16:9", "6s", "东方美学"],
+    },
+    {
+      id: "vid-macro-portrait",
+      group: "video",
+      mode: "tvc",
+      name: "竖屏奢华微距",
+      desc: "9:16 全屏浅景深特写，放大材质纹理与折射光感",
+      cover: "/assets/templates/vid_macro_916.svg",
+      aspect_ratio: "9:16",
+      duration_sec: 5,
+      style_tone: "luxury",
+      camera_rhythm: "macro_showcase",
+      tags: ["9:16", "5s", "全屏微距"],
+    },
+  ];
+
+  const IMAGE_TEMPLATES = [
+    {
+      id: "img-pure-white",
+      group: "image",
+      mode: "ecommerce",
+      name: "纯净棚拍主图",
+      desc: "1:1 纯白棚拍布光，主体居中清晰，高转化首图标准",
+      cover: "/assets/templates/img_white_11.svg",
+      aspect_ratio: "1:1",
+      platform_id: "amazon_main",
+      visual_style: "pure_white",
+      tags: ["1:1", "纯白棚拍"],
+    },
+    {
+      id: "img-studio-luxury",
+      group: "image",
+      mode: "ecommerce",
+      name: "高定棚拍光影",
+      desc: "3:4 深色暗调高定布光与石材倒影，凸显高级质感",
+      cover: "/assets/templates/img_luxury_34.svg",
+      aspect_ratio: "3:4",
+      platform_id: "taobao_tmall",
+      visual_style: "studio_luxury",
+      tags: ["3:4", "高定光影"],
+    },
+    {
+      id: "img-lifestyle-xhs",
+      group: "image",
+      mode: "ecommerce",
+      name: "种草生活实拍",
+      desc: "3:4 窗边自然光氛围实拍，适合图文种草与详情展示",
+      cover: "/assets/templates/img_lifestyle_34.svg",
+      aspect_ratio: "3:4",
+      platform_id: "xiaohongshu",
+      visual_style: "lifestyle_scene",
+      tags: ["3:4", "自然实拍"],
+    },
+    {
+      id: "img-model-vertical",
+      group: "image",
+      mode: "ecommerce",
+      name: "竖屏模特展示",
+      desc: "9:16 竖屏穿搭与上身实拍，适合全屏信息流展示",
+      cover: "/assets/templates/img_model_916.svg",
+      aspect_ratio: "9:16",
+      platform_id: "tiktok_shop",
+      visual_style: "model_tryon",
+      tags: ["9:16", "模特展示"],
+    },
+    {
+      id: "img-editorial-45",
+      group: "image",
+      mode: "ecommerce",
+      name: "独立站画报风",
+      desc: "4:5 杂志级视觉构图，适合官网首屏与社媒海报",
+      cover: "/assets/templates/img_editorial_45.svg",
+      aspect_ratio: "4:5",
+      platform_id: "shopify_editorial",
+      visual_style: "studio_luxury",
+      tags: ["4:5", "杂志画报"],
+    },
+    {
+      id: "img-macro-banner",
+      group: "image",
+      mode: "ecommerce",
+      name: "微距工艺横幅",
+      desc: "16:9 宽幅微距细节特写，展示面料纹理与精密工艺",
+      cover: "/assets/templates/img_macro_169.svg",
+      aspect_ratio: "16:9",
+      platform_id: "amazon_aplus",
+      visual_style: "macro_detail",
+      tags: ["16:9", "微距横幅"],
+    },
+  ];
 
   const ASPECT_RATIOS_ALL = [
     { id: "16:9", label: "16:9", sub: "横屏", w: 22, h: 13 },
@@ -167,6 +327,9 @@
     aspectRatio: "16:9",
     durationSec: 5,
     negativePrompt: "",
+    marketId: "us_na",
+    // Template state
+    selectedTemplate: null,
     // Color palette state
     selectedPalette: null,
     paletteTab: "all",
@@ -182,6 +345,8 @@
   }
 
   function groupForMode(mode) {
+    if (mode === "tvc") return "video";
+    if (mode === "ecommerce") return "image";
     for (const [g, list] of Object.entries(CAP_GROUPS)) {
       if (list.includes(mode)) return g;
     }
@@ -221,6 +386,8 @@
     if (urlMode && state.capabilities.some((c) => c.id === urlMode)) {
       state.mode = urlMode;
       state.group = groupForMode(urlMode);
+      if (urlMode === "tvc") state.selectedTemplate = VIDEO_TEMPLATES[0];
+      if (urlMode === "ecommerce") state.selectedTemplate = IMAGE_TEMPLATES[0];
     }
 
     bindStaticEvents();
@@ -228,6 +395,7 @@
     initComposerClearanceObserver();
     renderCapabilityGroups();
     updatePaletteTriggerUI();
+    updateTemplateTriggerUI();
 
     try {
       await loadSessions();
@@ -238,7 +406,7 @@
       toast(e?.message || "加载会话失败", true);
     }
 
-    await switchMode(state.mode);
+    await switchMode(state.mode, { preserveTemplate: !!state.selectedTemplate });
     syncComposerClearance();
     scrollToLatest("instant");
     refreshPortfolioCount();
@@ -284,10 +452,103 @@
     }
   }
 
+  function openTemplateModal(groupOverride) {
+    const grp = groupOverride || state.group || "video";
+    const modal = document.getElementById("template-picker-modal");
+    const titleEl = document.getElementById("template-modal-title");
+    const subEl = document.getElementById("template-modal-sub");
+    const grid = document.getElementById("template-card-grid");
+    if (!modal || !grid) return;
+
+    closeComposerPopovers();
+    const list = grp === "image" ? IMAGE_TEMPLATES : VIDEO_TEMPLATES;
+    if (titleEl) titleEl.textContent = grp === "image" ? "图片创作模板" : "视频创作模板";
+    if (subEl) {
+      subEl.textContent =
+        grp === "image"
+          ? "已组合好画幅比例与棚拍/实拍风格，选中后仅需补充关键细节与素材"
+          : "已组合好质感风格、镜头节奏与画幅比例，选中后仅需填写核心内容";
+    }
+
+    const activeId = state.selectedTemplate ? state.selectedTemplate.id : "";
+    grid.innerHTML = list
+      .map((tpl) => {
+        const isActive = tpl.id === activeId;
+        const cssRatio = parseAspectRatioCss(tpl.aspect_ratio) || "16 / 9";
+        const isPortrait = tpl.aspect_ratio === "9:16" || tpl.aspect_ratio === "3:4" || tpl.aspect_ratio === "4:5";
+        return `
+          <button type="button" class="template-card${isActive ? " active" : ""}${isPortrait ? " is-portrait" : ""}" data-tpl-id="${esc(tpl.id)}">
+            <div class="template-card-cover" style="aspect-ratio:${cssRatio};">
+              <img src="${esc(tpl.cover)}" alt="${esc(tpl.name)}" loading="lazy" decoding="async" />
+              <div class="template-card-badges">
+                ${tpl.tags.map((t) => `<span class="tpl-tag">${esc(t)}</span>`).join("")}
+              </div>
+              ${isActive ? `<span class="tpl-active-mark">${ico("check", "ui-ico-xs")} 已应用</span>` : ""}
+            </div>
+            <div class="template-card-body">
+              <div class="template-card-name">${esc(tpl.name)}</div>
+              <div class="template-card-desc">${esc(tpl.desc)}</div>
+            </div>
+          </button>
+        `;
+      })
+      .join("");
+
+    grid.querySelectorAll("[data-tpl-id]").forEach((btn) => {
+      btn.onclick = () => {
+        const found = list.find((t) => t.id === btn.dataset.tplId);
+        if (!found) return;
+        applyTemplate(found);
+        closeTemplateModal();
+      };
+    });
+
+    modal.classList.remove("hidden");
+  }
+
+  function closeTemplateModal() {
+    document.getElementById("template-picker-modal")?.classList.add("hidden");
+  }
+
+  async function applyTemplate(tpl) {
+    state.selectedTemplate = tpl;
+    state.group = tpl.group;
+    state.aspectRatio = tpl.aspect_ratio;
+    if (tpl.duration_sec) state.durationSec = tpl.duration_sec;
+    updateTemplateTriggerUI();
+    await switchMode(tpl.mode, { preserveTemplate: true });
+    toast(`已应用模板「${tpl.name}」`);
+  }
+
+  function clearActiveTemplate() {
+    if (!state.selectedTemplate && state.mode !== "tvc" && state.mode !== "ecommerce") return;
+    const grp = state.group || "video";
+    state.selectedTemplate = null;
+    updateTemplateTriggerUI();
+    const fallbackMode = grp === "image" ? "text2image" : "text2video";
+    switchMode(fallbackMode);
+  }
+
+  function updateTemplateTriggerUI() {
+    const btn = document.getElementById("composer-template-btn");
+    const lbl = document.getElementById("composer-template-label");
+    const clr = document.getElementById("composer-template-clear");
+    if (!btn || !lbl) return;
+    const tpl = state.selectedTemplate;
+    if (tpl) {
+      btn.classList.add("has-template");
+      lbl.textContent = tpl.name;
+      if (clr) clr.classList.remove("hidden");
+    } else {
+      btn.classList.remove("has-template");
+      lbl.textContent = "模板";
+      if (clr) clr.classList.add("hidden");
+    }
+  }
+
   function positionFloatingPopover(anchorEl, popoverEl, alignRight = false) {
     if (!anchorEl || !popoverEl) return;
     if (isMobileViewport()) {
-      // Mobile uses docked bottom sheet CSS
       popoverEl.style.left = "";
       popoverEl.style.top = "";
       popoverEl.style.right = "";
@@ -332,6 +593,7 @@
           closeDrawer();
           closeHistoryModal();
           closeComposerPopovers();
+          closeTemplateModal();
           if (window.AIVeo3Main) window.AIVeo3Main.switchView("studio");
           await createNewSession();
         };
@@ -360,7 +622,29 @@
       if (e.key === "Escape") {
         closeHistoryModal();
         closeComposerPopovers();
+        closeTemplateModal();
       }
+    });
+
+    // Template Picker Modal triggers
+    const tplBtn = document.getElementById("composer-template-btn");
+    const tplClear = document.getElementById("composer-template-clear");
+    if (tplClear) {
+      tplClear.onclick = (e) => {
+        e.stopPropagation();
+        clearActiveTemplate();
+      };
+    }
+    if (tplBtn) {
+      tplBtn.onclick = (e) => {
+        e.stopPropagation();
+        if (e.target.closest && e.target.closest("#composer-template-clear")) return;
+        openTemplateModal(state.group);
+      };
+    }
+    document.getElementById("template-modal-close")?.addEventListener("click", closeTemplateModal);
+    document.getElementById("template-picker-modal")?.addEventListener("click", (e) => {
+      if (e.target.id === "template-picker-modal") closeTemplateModal();
     });
 
     document.getElementById("drawer-close-btn").onclick = closeDrawer;
@@ -387,11 +671,13 @@
       }
     };
 
-    // Left Domain Rail clicks
+    // Left Domain Rail clicks (Video / Image)
     document.querySelectorAll("#cap-group-tabs .domain-rail-btn").forEach((btn) => {
       btn.onclick = () => {
         const grp = btn.dataset.group;
         state.group = grp;
+        state.selectedTemplate = null;
+        updateTemplateTriggerUI();
         const firstMode = (CAP_GROUPS[grp] || ["text2video"])[0];
         closeComposerPopovers();
         switchMode(firstMode);
@@ -450,7 +736,7 @@
     if (palBtn) {
       palBtn.onclick = (e) => {
         e.stopPropagation();
-        if (e.target === palClear) return;
+        if (e.target.closest && e.target.closest("#composer-palette-clear")) return;
         const pop = document.getElementById("palette-popover");
         const bd = document.getElementById("palette-backdrop");
         const isOpen = pop && !pop.classList.contains("hidden");
@@ -546,7 +832,7 @@
               <span class="submode-pop-title">${esc(MODE_LABELS[modeId] || modeId)}</span>
               <span class="submode-pop-desc">${esc(MODE_HINTS[modeId] || "")}</span>
             </span>
-            ${active ? '<span class="submode-pop-check" aria-hidden="true">✓</span>' : ""}
+            ${active ? `<span class="submode-pop-check" aria-hidden="true">${ico("check", "ui-ico-xs")}</span>` : ""}
           </button>
         `;
       })
@@ -555,6 +841,8 @@
     list.querySelectorAll("[data-submode-id]").forEach((btn) => {
       btn.onclick = () => {
         const mid = btn.dataset.submodeId;
+        state.selectedTemplate = null;
+        updateTemplateTriggerUI();
         closeComposerPopovers();
         switchMode(mid);
       };
@@ -567,13 +855,13 @@
     const m = state.mode;
     const isVideo = m === "text2video" || m === "img2video" || m === "video_edit";
     if (m === "ecommerce") {
-      el.textContent = "电商规格";
+      el.textContent = `${state.aspectRatio} · 模板`;
     } else if (m === "tvc") {
-      el.textContent = `${state.aspectRatio} · TVC`;
+      el.textContent = `${state.aspectRatio} · ${state.durationSec}s`;
     } else if (isVideo) {
       el.textContent = `${state.aspectRatio} · ${state.durationSec}s`;
     } else {
-      el.textContent = state.negativePrompt ? `${state.aspectRatio} · 含反向词` : `${state.aspectRatio} · 图像`;
+      el.textContent = state.negativePrompt ? `${state.aspectRatio} · 含反向词` : `${state.aspectRatio}`;
     }
   }
 
@@ -583,23 +871,24 @@
     if (!body) return;
 
     const m = state.mode;
-    const isVideo = m === "text2video" || m === "img2video" || m === "video_edit";
+    const isVideo = m === "text2video" || m === "img2video" || m === "video_edit" || m === "tvc";
     const ratios = m === "tvc" || m === "video_edit"
       ? ASPECT_RATIOS_ALL.filter((r) => r.id === "16:9" || r.id === "9:16")
       : ASPECT_RATIOS_ALL;
 
-    if (!ratios.some((r) => r.id === state.aspectRatio)) {
+    if (m !== "ecommerce" && !ratios.some((r) => r.id === state.aspectRatio)) {
       state.aspectRatio = ratios[0].id;
     }
 
     if (sub) {
-      sub.textContent = `${MODE_LABELS[m] || m} · 参数与模型配置`;
+      const lbl = state.selectedTemplate ? state.selectedTemplate.name : (MODE_LABELS[m] || m);
+      sub.textContent = `${lbl} · 参数配置`;
     }
 
     const sel = document.getElementById("model-select");
     const currentModelVal = sel ? sel.value : "";
 
-    // Model cards section (always helpful on mobile, compact quick-switch on desktop too)
+    // Mobile-only model picker cards (desktop uses single top-strip selector)
     const modelSectionHtml = `
       <div class="settings-section mobile-only-block">
         <div class="settings-section-label">创作模型</div>
@@ -613,7 +902,7 @@
                     return `
                       <button type="button" class="settings-model-card${active ? " active" : ""}" data-set-model="${esc(val)}">
                         <div class="smc-name">${esc(mod.model_name)}</div>
-                        <div class="smc-sub">${esc(mod.account_name)}${mod.supports_mask_edit ? " · 支持画笔" : ""}</div>
+                        <div class="smc-sub">${esc(mod.account_name)}</div>
                       </button>
                     `;
                   })
@@ -624,9 +913,27 @@
       </div>
     `;
 
+    const markets = state.presets?.ecommerce?.markets || [];
+    const marketSectionHtml =
+      m === "ecommerce" && markets.length
+        ? `
+          <div class="settings-section">
+            <div class="settings-section-label">目标市场与区域风格</div>
+            <div class="duration-pills" style="flex-wrap:wrap;">
+              ${markets
+                .map(
+                  (mk) =>
+                    `<button type="button" class="duration-pill${state.marketId === mk.id ? " active" : ""}" data-market-id="${esc(mk.id)}">${esc(mk.name.split(" ")[0])}</button>`
+                )
+                .join("")}
+            </div>
+          </div>
+        `
+        : "";
+
     const ratioSectionHtml =
       m === "ecommerce"
-        ? `<div class="settings-section"><div class="muted-text">电商模式的画幅比例由表单内「目标电商平台」自动锁定，以符合平台审核规范。</div></div>`
+        ? `<div class="settings-section"><div class="muted-text">当前模板画幅已锁定为 <strong class="mono-num">${esc(state.aspectRatio)}</strong>，可点击上方模板按钮切换其他规格。</div></div>`
         : `
           <div class="settings-section">
             <div class="settings-section-label">画幅比例</div>
@@ -671,7 +978,7 @@
         `
         : "";
 
-    body.innerHTML = `${modelSectionHtml}${ratioSectionHtml}${durationSectionHtml}${negSectionHtml}`;
+    body.innerHTML = `${modelSectionHtml}${marketSectionHtml}${ratioSectionHtml}${durationSectionHtml}${negSectionHtml}`;
 
     body.querySelectorAll("[data-set-model]").forEach((btn) => {
       btn.onclick = () => {
@@ -685,11 +992,19 @@
       };
     });
 
+    body.querySelectorAll("[data-market-id]").forEach((btn) => {
+      btn.onclick = () => {
+        state.marketId = btn.dataset.marketId;
+        body.querySelectorAll("[data-market-id]").forEach((b) => b.classList.toggle("active", b === btn));
+        const hid = document.querySelector('#studio-form input[name="market_id"]');
+        if (hid) hid.value = state.marketId;
+      };
+    });
+
     body.querySelectorAll("[data-ratio]").forEach((btn) => {
       btn.onclick = () => {
         state.aspectRatio = btn.dataset.ratio;
         body.querySelectorAll("[data-ratio]").forEach((b) => b.classList.toggle("active", b === btn));
-        // Sync hidden form select if present (e.g. TVC)
         const formRatio = document.querySelector('#studio-form select[name="aspect_ratio"], #studio-form input[name="aspect_ratio"]');
         if (formRatio) formRatio.value = state.aspectRatio;
         updateSettingsSummaryPill();
@@ -742,8 +1057,8 @@
     return `
       <div class="palette-card${isActive ? " active" : ""}" data-pal-id="${esc(pal.id)}" role="button" tabindex="0">
         <div class="palette-card-banner" style="background:${esc(pal.banner)};">
-          ${isActive ? '<span class="palette-selected-badge">✓ 已选</span>' : ""}
-          ${pal.isCustom ? `<button type="button" class="palette-del-btn" data-del-pal="${esc(pal.id)}" title="删除自定义配色">✕</button>` : ""}
+          ${isActive ? `<span class="palette-selected-badge">${ico("check", "ui-ico-xs")} 已选</span>` : ""}
+          ${pal.isCustom ? `<button type="button" class="palette-del-btn" data-del-pal="${esc(pal.id)}" title="删除自定义配色">${ico("close", "ui-ico-xs")}</button>` : ""}
         </div>
         <div class="palette-card-swatches">${swatchesHtml}</div>
         <div class="palette-card-title">${esc(pal.name)}</div>
@@ -758,7 +1073,7 @@
 
     const addCardHtml = `
       <button type="button" id="palette-open-creator-btn" class="palette-add-card">
-        <span class="palette-add-plus">+</span>
+        <span class="palette-add-plus">${ico("plus")}</span>
         <span>新增配色方案</span>
       </button>
     `;
@@ -998,7 +1313,6 @@
     const pillBadge = document.getElementById("pill-mode-badge");
     const pillAttach = document.getElementById("pill-expand-attach-btn");
     const pillSubmit = document.getElementById("pill-quick-submit-btn");
-    const collapseBtn = document.getElementById("composer-collapse-btn");
 
     if (quickInp) {
       quickInp.addEventListener("focus", () => expandComposer(true));
@@ -1023,7 +1337,6 @@
         document.getElementById("studio-form")?.requestSubmit();
       };
     }
-    if (collapseBtn) collapseBtn.onclick = () => collapseComposer();
 
     if (dock) {
       ["input", "keydown", "pointerdown", "focusin"].forEach((evt) => {
@@ -1056,7 +1369,7 @@
     const meta = getModeBadgeMeta(state.mode);
     const subIco = document.getElementById("composer-submode-icon");
     const subLbl = document.getElementById("composer-submode-label");
-    if (subIco) subIco.textContent = meta.icon;
+    if (subIco) subIco.innerHTML = meta.icon;
     if (subLbl) subLbl.textContent = MODE_LABELS[state.mode] || state.mode;
   }
 
@@ -1099,22 +1412,26 @@
     updateBrushSupportBanner();
   }
 
-  async function switchMode(mode) {
+  async function switchMode(mode, opts = {}) {
     state.mode = mode;
     state.group = groupForMode(mode);
-    state.uploadedAssets = {};
+    if (!opts.preserveTemplate) {
+      state.selectedTemplate = null;
+      updateTemplateTriggerUI();
+    }
+    if (!opts.preserveAssets) {
+      state.uploadedAssets = {};
+    }
     if (mode !== "video_edit" && mode !== "image_edit") {
       state.editTargetMedia = null;
     }
 
-    // Frame-1 synchronous UI update (zero network blocking, zero flash!)
+    // Frame-1 synchronous UI update (zero network blocking, zero flash)
     renderCapabilityGroups();
     const pillLbl = document.getElementById("pill-mode-label");
     const pillIco = document.getElementById("pill-mode-icon");
-    if (pillLbl) pillLbl.textContent = MODE_LABELS[mode] || mode;
-    if (pillIco) pillIco.textContent = getModeBadgeMeta(mode).icon;
-    const hintEl = document.getElementById("composer-mode-hint");
-    if (hintEl) hintEl.textContent = MODE_HINTS[mode] || "";
+    if (pillLbl) pillLbl.textContent = state.selectedTemplate ? state.selectedTemplate.name : (MODE_LABELS[mode] || mode);
+    if (pillIco) pillIco.innerHTML = getModeBadgeMeta(mode).icon;
 
     renderModeFormFields();
     updateSettingsSummaryPill();
@@ -1134,7 +1451,6 @@
     const cached = getCached(path, 120000);
     if (cached) {
       applyModelsToSelect(cached.models || []);
-      // Silent background refresh
       request(path)
         .then((fresh) => {
           if (seq !== state.modelsReqSeq || state.mode !== capability) return;
@@ -1146,7 +1462,6 @@
       return;
     }
 
-    // Cold load: non-blocking inline loading text inside model pill
     const sel = document.getElementById("model-select");
     if (sel) {
       sel.innerHTML = `<option value="">加载模型中...</option>`;
@@ -1175,16 +1490,16 @@
             ${
               existing
                 ? `<img src="${mediaUrlWithAuth(existing.thumb_url || existing.file_url)}" alt="preview" />`
-                : `<span class="media-slot-plus">+</span>`
+                : `<span class="media-slot-plus">${ico("plus", "ui-ico-xs")}</span>`
             }
           </span>
           <span class="media-slot-label" id="fname-${key}">
-            ${existing ? esc(existing.filename) : `${esc(label)}${required ? "*" : ""}`}
+            ${existing ? esc(existing.filename || label) : `${esc(label)}${required ? "*" : ""}`}
           </span>
         </label>
         ${
           existing
-            ? `<button type="button" class="media-slot-clear" data-clear-key="${key}" title="移除素材" aria-label="移除素材">✕</button>`
+            ? `<button type="button" class="media-slot-clear" data-clear-key="${key}" title="移除素材" aria-label="移除素材">${ico("close", "ui-ico-xs")}</button>`
             : ""
         }
       </div>
@@ -1202,7 +1517,7 @@
         try {
           const media = await uploadFile(file, state.activeSessionId || "");
           state.uploadedAssets[key] = media;
-          if (key === "source_media_id" && state.mode === "image_edit") {
+          if (key === "source_media_id" && (state.mode === "image_edit" || state.mode === "video_edit")) {
             delete state.uploadedAssets.mask_media_id;
           }
           renderMediaStripForMode();
@@ -1230,6 +1545,26 @@
     });
   }
 
+  function renderBrushControlHtml() {
+    return `
+      <button type="button" id="open-brush-editor-btn" class="composer-ctl-pill brush-open-btn hidden" title="涂抹局部重绘区域">
+        ${ico("brush", "ui-ico-sm")}
+        <span>画布编辑</span>
+      </button>
+      <img id="brush-mask-thumb" class="brush-mask-thumb hidden" alt="蒙版预览" />
+      <button type="button" id="clear-brush-mask-btn" class="btn-ghost btn-xs hidden" title="清除蒙版" aria-label="清除蒙版">${ico("close", "ui-ico-xs")}</button>
+    `;
+  }
+
+  function bindBrushControls() {
+    document.getElementById("open-brush-editor-btn")?.addEventListener("click", openMaskEditor);
+    document.getElementById("clear-brush-mask-btn")?.addEventListener("click", () => {
+      delete state.uploadedAssets.mask_media_id;
+      updateBrushSupportBanner();
+      toast("已清除画布蒙版");
+    });
+  }
+
   function renderMediaStripForMode() {
     const strip = document.getElementById("composer-media-strip");
     if (!strip) return;
@@ -1238,27 +1573,19 @@
     if (m === "img2video") {
       strip.innerHTML = renderMediaSlotChip("first_frame", "首帧图", true, "image/*");
     } else if (m === "video_edit") {
-      strip.innerHTML =
-        renderMediaSlotChip("source_media_id", "源视频", true, "video/*", state.editTargetMedia) +
-        renderMediaSlotChip("last_frame_media_id", "尾帧参考", false, "image/*");
+      strip.innerHTML = `
+        ${renderMediaSlotChip("source_media_id", "源视频", true, "video/*", state.editTargetMedia)}
+        ${renderMediaSlotChip("last_frame_media_id", "尾帧参考", false, "image/*")}
+        ${renderBrushControlHtml()}
+      `;
+      bindBrushControls();
     } else if (m === "image_edit") {
       strip.innerHTML = `
         ${renderMediaSlotChip("source_media_id", "源图片", true, "image/*", state.editTargetMedia)}
         ${renderMediaSlotChip("extra_ref_image", "融合参考", false, "image/*")}
-        <button type="button" id="open-brush-editor-btn" class="composer-ctl-pill brush-open-btn" title="涂抹局部重绘蒙版">
-          <span>🖌</span>
-          <span>画笔编辑</span>
-        </button>
-        <img id="brush-mask-thumb" class="brush-mask-thumb hidden" alt="画笔蒙版预览" />
-        <button type="button" id="clear-brush-mask-btn" class="btn-ghost btn-xs hidden">清除蒙版</button>
-        <span id="brush-support-pill" class="brush-support-pill"></span>
+        ${renderBrushControlHtml()}
       `;
-      document.getElementById("open-brush-editor-btn")?.addEventListener("click", openMaskEditor);
-      document.getElementById("clear-brush-mask-btn")?.addEventListener("click", () => {
-        delete state.uploadedAssets.mask_media_id;
-        updateBrushSupportBanner();
-        toast("已清除画笔蒙版");
-      });
+      bindBrushControls();
     } else if (m === "tvc") {
       strip.innerHTML =
         renderMediaSlotChip("product_image_id", "产品主图", true, "image/*") +
@@ -1266,7 +1593,7 @@
         renderMediaSlotChip("scene_image_id", "场景参考", false, "image/*");
     } else if (m === "ecommerce") {
       strip.innerHTML =
-        renderMediaSlotChip("product_image_id", "产品主图", true, "image/*") +
+        renderMediaSlotChip("product_image_id", "主体图片", true, "image/*") +
         renderMediaSlotChip("model_image_id", "模特参考", false, "image/*") +
         renderMediaSlotChip("composition_ref_id", "构图参考", false, "image/*");
     } else {
@@ -1274,7 +1601,7 @@
     }
 
     bindUploadInputs();
-    if (m === "image_edit") updateBrushSupportBanner();
+    if (m === "image_edit" || m === "video_edit") updateBrushSupportBanner();
   }
 
   function renderModeFormFields() {
@@ -1282,100 +1609,73 @@
     const m = state.mode;
 
     if (m === "tvc") {
-      const styles = state.presets.tvc.styles;
-      const rhythms = state.presets.tvc.camera_rhythms;
+      const tpl = (state.selectedTemplate && state.selectedTemplate.mode === "tvc")
+        ? state.selectedTemplate
+        : VIDEO_TEMPLATES[0];
+      if (!state.selectedTemplate) {
+        state.selectedTemplate = tpl;
+        updateTemplateTriggerUI();
+      }
       container.innerHTML = `
-        <div class="policy-banner"><strong>TVC 结构化制片模板：</strong>锁定必填/选填字段，系统自动编排电影级分镜指令，底部栏上传产品与参考图。</div>
+        <input type="hidden" name="style_tone" value="${esc(tpl.style_tone)}" />
+        <input type="hidden" name="camera_rhythm" value="${esc(tpl.camera_rhythm)}" />
+        <input type="hidden" name="aspect_ratio" value="${esc(state.aspectRatio || tpl.aspect_ratio)}" />
         <div class="form-grid-2">
           <div class="field-group">
             <label>产品名称<span class="req-star">*</span></label>
-            <input name="product_name" class="glass-input" placeholder="例如：极光陶瓷降噪耳机 Pro" required />
+            <input name="product_name" class="glass-input" placeholder="输入产品或主体名称" required />
           </div>
           <div class="field-group">
-            <label>广告美学风格<span class="req-star">*</span></label>
-            <select name="style_tone" class="glass-select">
-              ${styles.map((s) => `<option value="${s.id}">${esc(s.label)}</option>`).join("")}
-            </select>
+            <label>核心特色与卖点<span class="req-star">*</span></label>
+            <input name="core_selling_points" class="glass-input" placeholder="描述材质工艺、核心功能或亮点" required />
           </div>
         </div>
-        <div class="field-group">
-          <label>核心产品特色与卖点<span class="req-star">*</span></label>
-          <textarea name="core_selling_points" class="glass-textarea compact-ta" placeholder="例：航天级微晶陶瓷机身、-52dB 主动降噪、48小时超长续航" required></textarea>
-        </div>
-        <div class="form-grid-3">
-          <div class="field-group">
-            <label>镜头节奏<span class="opt-tag">(选填)</span></label>
-            <select name="camera_rhythm" class="glass-select">
-              ${rhythms.map((r) => `<option value="${r.id}">${esc(r.label)}</option>`).join("")}
-            </select>
+        <details class="tpl-more-details">
+          <summary>更多可选细节（使用场景、旁白音色、品牌 Slogan）</summary>
+          <div class="form-grid-3" style="margin-top:10px;">
+            <div class="field-group">
+              <label>使用场景<span class="opt-tag">(选填)</span></label>
+              <input name="usage_scenario" class="glass-input" placeholder="描述典型使用环境" />
+            </div>
+            <div class="field-group">
+              <label>音色 / 旁白<span class="opt-tag">(选填)</span></label>
+              <input name="voice_tone" class="glass-input" placeholder="如：低沉磁性男声" />
+            </div>
+            <div class="field-group">
+              <label>品牌 Slogan<span class="opt-tag">(选填)</span></label>
+              <input name="brand_slogan" class="glass-input" placeholder="结尾口号或标语" />
+            </div>
           </div>
-          <div class="field-group">
-            <label>音色 / 旁白<span class="opt-tag">(选填)</span></label>
-            <input name="voice_tone" class="glass-input" placeholder="例：低沉磁性男声" />
-          </div>
-          <div class="field-group">
-            <label>品牌 Slogan<span class="opt-tag">(选填)</span></label>
-            <input name="brand_slogan" class="glass-input" placeholder="例：静界之外，听见未来" />
-          </div>
-        </div>
-        <div class="field-group">
-          <label>产品使用场景<span class="opt-tag">(选填)</span></label>
-          <input name="usage_scenario" class="glass-input" placeholder="例：雨夜高空落地窗书房，戴上耳机瞬间喧嚣静音" />
-        </div>
-        <input type="hidden" name="aspect_ratio" value="${esc(state.aspectRatio)}" />
+        </details>
       `;
       renderMediaStripForMode();
       return;
     }
 
     if (m === "ecommerce") {
-      const platforms = state.presets.ecommerce.platforms;
-      const markets = state.presets.ecommerce.markets;
-      const styles = state.presets.ecommerce.visual_styles;
+      const tpl = (state.selectedTemplate && state.selectedTemplate.mode === "ecommerce")
+        ? state.selectedTemplate
+        : IMAGE_TEMPLATES[0];
+      if (!state.selectedTemplate) {
+        state.selectedTemplate = tpl;
+        state.aspectRatio = tpl.aspect_ratio;
+        updateTemplateTriggerUI();
+      }
       container.innerHTML = `
-        <div id="eco-policy-preview" class="policy-banner"></div>
-        <div class="form-grid-3">
-          <div class="field-group">
-            <label>目标电商平台与比例<span class="req-star">*</span></label>
-            <select name="platform_id" id="eco-platform-select" class="glass-select">
-              ${platforms.map((p) => `<option value="${p.id}">${esc(p.name)} (${p.aspect_ratio})</option>`).join("")}
-            </select>
-          </div>
-          <div class="field-group">
-            <label>目标国家 / 市场<span class="req-star">*</span></label>
-            <select name="market_id" id="eco-market-select" class="glass-select">
-              ${markets.map((mk) => `<option value="${mk.id}">${esc(mk.name)}</option>`).join("")}
-            </select>
-          </div>
-          <div class="field-group">
-            <label>视觉拍摄风格<span class="req-star">*</span></label>
-            <select name="visual_style" class="glass-select">
-              ${styles.map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join("")}
-            </select>
-          </div>
-        </div>
+        <input type="hidden" name="platform_id" value="${esc(tpl.platform_id)}" />
+        <input type="hidden" name="visual_style" value="${esc(tpl.visual_style)}" />
+        <input type="hidden" name="market_id" value="${esc(state.marketId || "us_na")}" />
         <div class="form-grid-2">
           <div class="field-group">
-            <label>材质与重点突出说明<span class="opt-tag">(选填)</span></label>
-            <input name="copy_highlights" class="glass-input" placeholder="例：保留真丝垂坠光泽，突出金属搭扣细节" />
+            <label>重点突出与画面细节<span class="opt-tag">(选填)</span></label>
+            <input name="copy_highlights" class="glass-input" placeholder="如：突出金属光泽、保留面料纹理" />
           </div>
           <div class="field-group">
-            <label>自定义禁止元素<span class="opt-tag">(选填)</span></label>
-            <input name="forbidden_elements" class="glass-input" placeholder="例：不要出现水印、文字标签或多余配饰" />
+            <label>排除元素<span class="opt-tag">(选填)</span></label>
+            <input name="forbidden_elements" class="glass-input" placeholder="如：不要水印、文字或多余装饰" />
           </div>
         </div>
       `;
-      const updatePolicyBanner = () => {
-        const plat = platforms.find((x) => x.id === document.getElementById("eco-platform-select").value);
-        const mkt = markets.find((x) => x.id === document.getElementById("eco-market-select").value);
-        document.getElementById("eco-policy-preview").innerHTML = `
-          <div><strong>平台规范 (${esc(plat.name)})：</strong>${plat.aspect_ratio} · ${plat.resolution}</div>
-          <div style="margin-top:3px;"><strong>内置跨文化合规 (${esc(mkt.name)})：</strong>${esc(mkt.policy_summary)}</div>
-        `;
-      };
-      document.getElementById("eco-platform-select").onchange = updatePolicyBanner;
-      document.getElementById("eco-market-select").onchange = updatePolicyBanner;
-      updatePolicyBanner();
       renderMediaStripForMode();
       return;
     }
@@ -1384,9 +1684,9 @@
     const placeholders = {
       text2video: "描述画面主体、光影氛围、镜头运动与叙事节奏...",
       img2video: "上传首帧图后，描述镜头推进、主体动作与光影变化...",
-      video_edit: "输入视频编辑或续写指令，例如：向后推镜头 5 秒，天色渐变为赛博霓虹黄昏...",
-      text2image: "描述你想生成的画面构图、光影质感与细节，可在上方选择调色盘控制色调...",
-      image_edit: "输入图片编辑指令，如需局部重绘请先在下方上传源图并点击「画笔编辑」...",
+      video_edit: "输入视频编辑或续写指令...",
+      text2image: "描述你想生成的画面构图、光影质感与细节...",
+      image_edit: "输入图片编辑指令...",
     };
 
     container.innerHTML = `
@@ -1437,9 +1737,9 @@
         scene_image_id: state.uploadedAssets.scene_image_id?.id || "",
         product_name: fd.get("product_name") || "",
         core_selling_points: paletteDirective ? `${basePoints}${paletteDirective}` : basePoints,
-        style_tone: fd.get("style_tone") || "luxury",
-        aspect_ratio: state.aspectRatio || "16:9",
-        camera_rhythm: fd.get("camera_rhythm") || "hero_reveal",
+        style_tone: fd.get("style_tone") || state.selectedTemplate?.style_tone || "luxury",
+        aspect_ratio: state.aspectRatio || state.selectedTemplate?.aspect_ratio || "16:9",
+        camera_rhythm: fd.get("camera_rhythm") || state.selectedTemplate?.camera_rhythm || "hero_reveal",
         voice_tone: fd.get("voice_tone") || "",
         usage_scenario: fd.get("usage_scenario") || "",
         brand_slogan: fd.get("brand_slogan") || "",
@@ -1450,15 +1750,18 @@
         product_image_id: state.uploadedAssets.product_image_id?.id || "",
         model_image_id: state.uploadedAssets.model_image_id?.id || "",
         composition_ref_id: state.uploadedAssets.composition_ref_id?.id || "",
-        platform_id: fd.get("platform_id") || "",
-        market_id: fd.get("market_id") || "",
-        visual_style: fd.get("visual_style") || "",
+        platform_id: fd.get("platform_id") || state.selectedTemplate?.platform_id || "amazon_main",
+        market_id: fd.get("market_id") || state.marketId || "us_na",
+        visual_style: fd.get("visual_style") || state.selectedTemplate?.visual_style || "pure_white",
         copy_highlights: paletteDirective ? `${baseHighlights}${paletteDirective}`.trim() : baseHighlights,
         forbidden_elements: fd.get("forbidden_elements") || "",
       };
     } else if (state.mode === "video_edit") {
       payload.source_media_id = state.uploadedAssets.source_media_id?.id || "";
       payload.last_frame_media_id = state.uploadedAssets.last_frame_media_id?.id || null;
+      if (state.uploadedAssets.mask_media_id?.id) {
+        payload.mask_media_id = state.uploadedAssets.mask_media_id.id;
+      }
     } else if (state.mode === "image_edit") {
       payload.source_media_id = state.uploadedAssets.source_media_id?.id || "";
       if (state.uploadedAssets.mask_media_id?.id) {
@@ -1481,7 +1784,7 @@
   async function submitPayload(payload) {
     const btn = document.getElementById("studio-submit-btn");
     btn.disabled = true;
-    btn.innerHTML = `<span>⏳</span><span>提交中...</span>`;
+    btn.innerHTML = `${ico("clock", "ui-ico-sm")}<span>提交中...</span>`;
     try {
       const res = await request("/api/generate", { method: "POST", body: JSON.stringify(payload) });
       toast("任务已提交，正在实时追踪进度");
@@ -1500,7 +1803,7 @@
       toast(err.message, true);
     } finally {
       btn.disabled = state.models.length === 0;
-      btn.innerHTML = `<span>✦</span><span>开始生成</span>`;
+      btn.innerHTML = `${ico("sparkles", "ui-ico-sm")}<span>开始生成</span>`;
     }
   }
 
@@ -1516,7 +1819,7 @@
         if (st === "succeeded" || st === "failed") {
           clearInterval(state.pollTimers[taskId]);
           delete state.pollTimers[taskId];
-          toast(st === "succeeded" ? "作品生成完成！" : `任务失败: ${res.task.error_message || "未知错误"}`, st === "failed");
+          toast(st === "succeeded" ? "作品生成完成" : `任务失败: ${res.task.error_message || "未知错误"}`, st === "failed");
           if (st === "succeeded") {
             invalidateCache("/api/studio/portfolio");
             refreshPortfolioCount();
@@ -1568,10 +1871,9 @@
   }
 
   function getModeBadgeMeta(mode) {
-    if (mode === "ecommerce") return { icon: "🛍", cls: "mode-commercial" };
-    if (mode === "tvc") return { icon: "📽", cls: "mode-commercial" };
-    if (mode === "text2image" || mode === "image_edit") return { icon: "🖼", cls: "mode-image" };
-    return { icon: "🎬", cls: "mode-video" };
+    if (mode === "ecommerce" || mode === "tvc") return { icon: ico("template"), cls: "mode-commercial" };
+    if (mode === "text2image" || mode === "image_edit") return { icon: ico("image"), cls: "mode-image" };
+    return { icon: ico("video"), cls: "mode-video" };
   }
 
   async function deleteSessionById(sess) {
@@ -1598,7 +1900,7 @@
 
     container.innerHTML = "";
     if (!filtered.length) {
-      container.innerHTML = `<div class="history-modal-empty">${q ? "未找到匹配的历史对话" : "暂无历史对话，点击「+ 新会话」开始创作"}</div>`;
+      container.innerHTML = `<div class="history-modal-empty">${q ? "未找到匹配的历史对话" : "暂无历史对话，点击「新会话」开始创作"}</div>`;
       return;
     }
 
@@ -1620,7 +1922,7 @@
           </div>
           <div class="history-modal-item-meta">
             <span class="history-modal-item-time mono-num">${esc(formatSessionTime(s.updated_at || s.created_at))}</span>
-            <button class="btn-ghost btn-xs history-modal-del" type="button" title="删除会话" aria-label="删除会话">✕</button>
+            <button class="btn-ghost btn-xs history-modal-del" type="button" title="删除会话" aria-label="删除会话">${ico("close", "ui-ico-xs")}</button>
           </div>
         </div>
         <p class="history-modal-item-preview">${esc(preview)}</p>
@@ -1662,10 +1964,10 @@
           <div class="session-item-title">${esc(s.title)}</div>
           <div class="session-item-sub">${s.total_turn_count || 0} 轮 · ${esc(MODE_LABELS[s.mode] || s.mode)}</div>
         </div>
-        <button class="btn-ghost btn-xs del-sess-btn" type="button" title="删除会话">✕</button>
+        <button class="btn-ghost btn-xs del-sess-btn" type="button" title="删除会话">${ico("close", "ui-ico-xs")}</button>
       `;
       row.onclick = (e) => {
-        if (e.target.classList.contains("del-sess-btn")) return;
+        if (e.target.closest(".del-sess-btn")) return;
         closeDrawer();
         if (window.AIVeo3Main) window.AIVeo3Main.switchView("studio");
         loadSessionDetail(s.id);
@@ -1707,7 +2009,6 @@
 
     if (cached) {
       applySessionDetail(cached, scrollToBottom);
-      // Silent background refresh
       request(path)
         .then((fresh) => {
           if (state.activeSessionId === sessionId) {
@@ -1765,6 +2066,24 @@
     const mo = String(d.getMonth() + 1).padStart(2, "0");
     const da = String(d.getDate()).padStart(2, "0");
     return `${mo}-${da} ${hh}:${mm}`;
+  }
+
+  function parseAspectRatioCss(ratioStr) {
+    if (!ratioStr) return "";
+    const m = String(ratioStr).match(/(\d+(?:\.\d+)?)\s*[:/]\s*(\d+(?:\.\d+)?)/);
+    if (!m) return "";
+    return `${m[1]} / ${m[2]}`;
+  }
+
+  function resolveMessageAspectCss(msg) {
+    const sp = msg.structured_payload || {};
+    const direct = sp._aspect_ratio || sp.aspect_ratio;
+    if (direct) return parseAspectRatioCss(direct);
+    if (sp.platform_id && state.presets?.ecommerce?.platforms) {
+      const plat = state.presets.ecommerce.platforms.find((p) => p.id === sp.platform_id);
+      if (plat && plat.aspect_ratio) return parseAspectRatioCss(plat.aspect_ratio);
+    }
+    return "16 / 9";
   }
 
   function resolvePresetLabel(key, value) {
@@ -1847,7 +2166,7 @@
         if (parsed.text) parts.push(`<div class="user-bubble-text" style="margin-top:6px;">${esc(parsed.text)}</div>`);
       }
       if (!parts.length) {
-        parts.push(`<div class="user-bubble-text muted-text">（已提交结构化参数）</div>`);
+        parts.push(`<div class="user-bubble-text muted-text">（已提交模板参数）</div>`);
       }
     } else {
       const raw = (msg.display_prompt ?? "").trim() || (msg.prompt || "").trim();
@@ -1870,7 +2189,7 @@
       feed.innerHTML = `
         <div class="empty-waterfall pane-fade-in">
           <h3 style="margin-bottom:8px;">已开启全新对话瀑布流</h3>
-          <p class="muted-text">点击底部输入框展开「视频 / 图片 / 场景模板」、调色盘与参数设置，即可开始创作。</p>
+          <p class="muted-text">点击底部输入框即可切换视频或图片创作、套用视觉模板与调色盘。</p>
         </div>
       `;
       updateScrollLatestBtn();
@@ -1898,6 +2217,7 @@
       const timeStr = formatMsgTime(msg.created_at);
       const modelIdText = msg.task_model_id || "";
       const actualModelPrompt = msg.compiled_prompt || msg.prompt || "";
+      const frameRatioCss = resolveMessageAspectCss(msg);
 
       const st = msg.task_status || "succeeded";
       const statusBadge =
@@ -1924,33 +2244,42 @@
             <strong>生成失败：</strong>${esc(msg.task_error || "上游服务商返回异常")}
           </div>
           <div class="asset-actions">
-            <button class="btn-primary btn-xs retry-btn" type="button">↻ 立即重试</button>
-            <button class="btn-ghost btn-xs copy-btn" type="button">复制提示词</button>
+            <button class="btn-primary btn-xs retry-btn" type="button">${ico("refresh", "ui-ico-xs")}<span>立即重试</span></button>
+            <button class="btn-ghost btn-xs copy-btn" type="button">${ico("copy", "ui-ico-xs")}<span>复制提示词</span></button>
           </div>
         `;
       } else if (media && media.thumb_url) {
+        const isVideoMedia = media.media_type === "video";
+        const primaryActionHtml = isVideoMedia
+          ? `<button class="btn-ghost btn-xs view-btn" type="button">${ico("play", "ui-ico-xs")}<span>高清播放</span></button>`
+          : `<button class="btn-ghost btn-xs i2v-btn" type="button">${ico("video", "ui-ico-xs")}<span>图生视频</span></button>`;
+
         aiBodyHtml = `
-          <div class="ai-media-frame" data-preview="1">
-            <div class="shimmer-layer"></div>
-            <img loading="lazy" decoding="async" src="${mediaUrlWithAuth(media.thumb_url)}" alt="result"
-                 onload="this.classList.add('loaded');if(this.previousElementSibling)this.previousElementSibling.style.display='none';" />
-            ${media.media_type === "video" ? `<div class="play-overlay">▶</div>` : ""}
-            <button class="media-corner-edit-btn edit-btn" type="button">${media.media_type === "video" ? "✦ 编辑视频" : "✎ 编辑图片"}</button>
+          <div class="ai-media-frame-wrap">
+            <div class="ai-media-frame" data-preview="1" style="aspect-ratio:${frameRatioCss};">
+              <div class="shimmer-layer"></div>
+              <img loading="lazy" decoding="async" src="${mediaUrlWithAuth(media.thumb_url)}" alt="result"
+                   onload="this.classList.add('loaded');if(this.naturalWidth&&this.naturalHeight){this.parentElement.style.aspectRatio=this.naturalWidth+' / '+this.naturalHeight;}if(this.previousElementSibling)this.previousElementSibling.style.display='none';" />
+              ${isVideoMedia ? `<div class="play-overlay">${ico("play", "ui-ico-lg")}</div>` : ""}
+              <button class="media-corner-edit-btn edit-btn" type="button">${ico(isVideoMedia ? "sparkles" : "edit", "ui-ico-xs")}<span>${isVideoMedia ? "编辑视频" : "编辑图片"}</span></button>
+            </div>
           </div>
           <div class="asset-actions">
-            <button class="btn-ghost btn-xs view-btn" type="button">${media.media_type === "video" ? "高清播放" : "高清预览"}</button>
-            <a class="btn-ghost btn-xs" href="${mediaUrlWithAuth(media.file_url)}&download=1" download>下载原件</a>
-            <button class="btn-ghost btn-xs copy-btn" type="button" style="margin-left:auto;" title="复制实际发送给模型的完整提示词">复制提示词</button>
+            ${primaryActionHtml}
+            <a class="btn-ghost btn-xs" href="${mediaUrlWithAuth(media.file_url)}&download=1" download>${ico("download", "ui-ico-xs")}<span>下载原件</span></a>
+            <button class="btn-ghost btn-xs copy-btn" type="button" style="margin-left:auto;" title="复制实际发送给模型的完整提示词">${ico("copy", "ui-ico-xs")}<span>复制提示词</span></button>
           </div>
         `;
       } else {
         aiBodyHtml = `
-          <div class="ai-media-frame">
-            <div class="shimmer-layer"></div>
-            <div class="play-overlay" style="font-size:13px;">正在渲染生成中 (${msg.task_progress || 15}%)...</div>
+          <div class="ai-media-frame-wrap">
+            <div class="ai-media-frame is-loading" style="aspect-ratio:${frameRatioCss};">
+              <div class="shimmer-layer"></div>
+              <div class="play-overlay" style="font-size:13px;">正在渲染生成中 (${msg.task_progress || 15}%)...</div>
+            </div>
           </div>
           <div class="asset-actions">
-            <button class="btn-ghost btn-xs copy-btn" type="button" style="margin-left:auto;" title="复制实际发送给模型的完整提示词">复制提示词</button>
+            <button class="btn-ghost btn-xs copy-btn" type="button" style="margin-left:auto;" title="复制实际发送给模型的完整提示词">${ico("copy", "ui-ico-xs")}<span>复制提示词</span></button>
           </div>
         `;
       }
@@ -2001,6 +2330,13 @@
         if (frame) frame.onclick = openFn;
         const vb = turn.querySelector(".view-btn");
         if (vb) vb.onclick = openFn;
+        const i2vBtn = turn.querySelector(".i2v-btn");
+        if (i2vBtn) {
+          i2vBtn.onclick = (e) => {
+            e.stopPropagation();
+            openImageToVideo(media);
+          };
+        }
         turn.querySelectorAll(".edit-btn").forEach((eb) => {
           eb.onclick = (e) => {
             e.stopPropagation();
@@ -2031,10 +2367,10 @@
       if (cb) {
         cb.onclick = () => {
           navigator.clipboard?.writeText(actualModelPrompt).catch(() => {});
-          const orig = cb.textContent;
-          cb.textContent = "✓ 已复制";
+          const orig = cb.innerHTML;
+          cb.innerHTML = `${ico("check", "ui-ico-xs")}<span>已复制</span>`;
           toast("已复制实际发给模型的完整提示词");
-          setTimeout(() => { cb.textContent = orig; }, 1600);
+          setTimeout(() => { cb.innerHTML = orig; }, 1600);
         };
       }
       frag.appendChild(turn);
@@ -2073,7 +2409,7 @@
           <div class="shimmer-layer"></div>
           <img loading="lazy" decoding="async" src="${mediaUrlWithAuth(m.thumb_url || m.file_url)}" alt="work"
                onload="this.classList.add('loaded');if(this.previousElementSibling)this.previousElementSibling.style.display='none';" />
-          ${m.media_type === "video" ? `<div class="play-overlay" style="font-size:22px;">▶</div>` : ""}
+          ${m.media_type === "video" ? `<div class="play-overlay">${ico("play", "ui-ico-lg")}</div>` : ""}
         </div>
         <div class="asset-tags">
           <span class="pill-badge">${esc(MODE_LABELS[item.mode] || item.mode)}</span>
@@ -2124,10 +2460,24 @@
 
   function openMediaInEditor(media) {
     state.editTargetMedia = media;
+    state.selectedTemplate = null;
+    updateTemplateTriggerUI();
     const targetMode = media.media_type === "video" ? "video_edit" : "image_edit";
     expandComposer(true);
     switchMode(targetMode);
     toast(`已载入${media.media_type === "video" ? "视频" : "图片"}进入编辑工作台`);
+  }
+
+  async function openImageToVideo(media) {
+    state.selectedTemplate = null;
+    updateTemplateTriggerUI();
+    expandComposer(false);
+    await switchMode("img2video");
+    state.uploadedAssets.first_frame = media;
+    renderMediaStripForMode();
+    const ta = document.querySelector('#studio-form textarea[name="prompt"]');
+    if (ta) setTimeout(() => ta.focus(), 30);
+    toast("已载入为首帧参考图，输入动态描述即可生成视频");
   }
 
   function openLightbox(media) {
@@ -2168,7 +2518,7 @@
   }
 
   /* ================================================================
-     Stitch-Style Brush Mask Editor (Image Edit Local Inpainting)
+     Stitch-Style Brush Mask Editor (Image & Video Local Inpainting)
      ================================================================ */
   const maskEditor = {
     tool: "brush",
@@ -2189,28 +2539,16 @@
   }
 
   function updateBrushSupportBanner() {
-    const pill = document.getElementById("brush-support-pill");
     const openBtn = document.getElementById("open-brush-editor-btn");
     const clearBtn = document.getElementById("clear-brush-mask-btn");
     const thumb = document.getElementById("brush-mask-thumb");
     if (!openBtn) return;
 
     const model = getSelectedModelObject();
-    const supported = !model || !!model.supports_mask_edit;
-    if (pill) {
-      if (!model) {
-        pill.textContent = "";
-        pill.className = "brush-support-pill hidden";
-      } else if (supported) {
-        pill.textContent = state.uploadedAssets.mask_media_id ? "✓ 已应用蒙版" : "✓ 支持画笔";
-        pill.className = "brush-support-pill supported";
-      } else {
-        pill.textContent = "未开启画笔";
-        pill.className = "brush-support-pill unsupported";
-      }
-    }
-    openBtn.disabled = !supported;
-    openBtn.title = supported ? "使用画笔涂抹需要局部重绘的区域" : "当前模型未启用画笔编辑，可在管理后台开启";
+    const supported = !!(model && model.supports_mask_edit);
+
+    // Clean visibility: show ONLY the action button when supported; hide completely otherwise
+    openBtn.classList.toggle("hidden", !supported);
 
     const maskAsset = state.uploadedAssets.mask_media_id;
     if (maskAsset && supported) {
@@ -2355,7 +2693,7 @@
           }
         }
         if (!hasPainted) {
-          toast("请先用画笔涂抹需要重绘的区域", true);
+          toast("请先涂抹需要重绘的区域", true);
           return;
         }
         applyBtn.disabled = true;
@@ -2389,12 +2727,12 @@
           state.uploadedAssets.mask_media_id = uploaded;
           updateBrushSupportBanner();
           closeMaskModal();
-          toast("✓ 画笔蒙版已应用");
+          toast("画布蒙版已应用");
         } catch (err) {
           toast(err.message || "蒙版上传失败", true);
         } finally {
           applyBtn.disabled = false;
-          applyBtn.textContent = "✓ 应用画笔蒙版";
+          applyBtn.innerHTML = `${ico("check", "ui-ico-sm")}<span>应用蒙版</span>`;
         }
       };
     }
@@ -2403,14 +2741,11 @@
   function openMaskEditor() {
     const src = state.uploadedAssets.source_media_id;
     if (!src) {
-      toast("请先上传待编辑源图片，再打开画笔编辑", true);
+      toast("请先上传待编辑源素材，再打开画布编辑", true);
       return;
     }
     const model = getSelectedModelObject();
-    if (model && !model.supports_mask_edit) {
-      toast("当前所选模型未开启画笔编辑，请切换模型或在管理后台开启", true);
-      return;
-    }
+    if (!model || !model.supports_mask_edit) return;
     bindMaskEditorEventsOnce();
     const modal = document.getElementById("mask-editor-modal");
     const bgCanvas = document.getElementById("mask-bg-canvas");
@@ -2439,8 +2774,10 @@
       maskEditor.undoStack = [];
       modal.classList.remove("hidden");
     };
-    img.onerror = () => toast("无法加载源图片用于画笔编辑", true);
-    img.src = mediaUrlWithAuth(src.file_url || src.thumb_url);
+    img.onerror = () => toast("无法加载源素材用于画布编辑", true);
+    // For video assets, use thumb_url frame as canvas backdrop; for images use file_url/thumb_url
+    const srcUrl = src.media_type === "video" ? (src.thumb_url || src.file_url) : (src.file_url || src.thumb_url);
+    img.src = mediaUrlWithAuth(srcUrl);
   }
 
   window.AIVeo3Studio = {
