@@ -1,7 +1,7 @@
-/* Application bootstrap, PWA registration/install prompt, morphing top bar, and view routing */
+/* Application bootstrap, PWA registration/install prompt, morphing top bar, and zero-flash view routing */
 
 (function () {
-  const { request, setToken, toast } = window.AIVeo3API;
+  const { request, setToken, toast, invalidateCache } = window.AIVeo3API;
   let currentUser = null;
   let currentView = "studio";
   let deferredInstallPrompt = null;
@@ -108,37 +108,44 @@
     switchView("studio");
   }
 
-  function withViewTransition(updateFn) {
-    const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (document.startViewTransition && !reduced && !document.body.classList.contains("eco-mode")) {
-      document.startViewTransition(updateFn);
-    } else {
-      updateFn();
-    }
+  function animateViewEnter(el) {
+    if (!el) return;
+    el.classList.remove("view-entering");
+    // Single micro-task toggle without synchronous reflow thrash
+    requestAnimationFrame(() => {
+      el.classList.add("view-entering");
+    });
   }
 
   function switchView(view) {
     if (view === "admin" && (!currentUser || currentUser.role !== "admin")) {
       view = "studio";
     }
+    const prevView = currentView;
     currentView = view;
     closeDropdown();
     if (window.AIVeo3UI && window.AIVeo3UI.closeAllSelects) {
       window.AIVeo3UI.closeAllSelects();
     }
-    if (window.AIVeo3Studio && window.AIVeo3Studio.closeDrawer) {
-      window.AIVeo3Studio.closeDrawer();
-    }
-    if (window.AIVeo3Studio && window.AIVeo3Studio.closeHistoryModal) {
-      window.AIVeo3Studio.closeHistoryModal();
+    if (window.AIVeo3Studio) {
+      if (window.AIVeo3Studio.closeDrawer) window.AIVeo3Studio.closeDrawer();
+      if (window.AIVeo3Studio.closeHistoryModal) window.AIVeo3Studio.closeHistoryModal();
+      if (window.AIVeo3Studio.closeComposerPopovers) window.AIVeo3Studio.closeComposerPopovers();
     }
 
-    withViewTransition(() => {
-      document.getElementById("studio-view").classList.toggle("hidden", view !== "studio");
-      document.getElementById("portfolio-view").classList.toggle("hidden", view !== "portfolio");
-      document.getElementById("admin-view").classList.toggle("hidden", view !== "admin");
-      syncTopBar();
-    });
+    const studioEl = document.getElementById("studio-view");
+    const portfolioEl = document.getElementById("portfolio-view");
+    const adminEl = document.getElementById("admin-view");
+
+    // Zero-blank-flash direct DOM toggle (no startViewTransition full-page snapshot)
+    studioEl.classList.toggle("hidden", view !== "studio");
+    portfolioEl.classList.toggle("hidden", view !== "portfolio");
+    adminEl.classList.toggle("hidden", view !== "admin");
+
+    if (prevView !== view) {
+      animateViewEnter(view === "studio" ? studioEl : view === "portfolio" ? portfolioEl : adminEl);
+    }
+    syncTopBar();
 
     if (view === "portfolio") {
       window.AIVeo3Studio.loadPortfolio();
@@ -206,6 +213,7 @@
       try {
         await request("/api/auth/logout", { method: "POST" });
       } catch (_e) {}
+      invalidateCache();
       setToken("");
       showLogin();
     };
@@ -223,6 +231,7 @@
             password: document.getElementById("login-password").value,
           }),
         });
+        invalidateCache();
         setToken(res.token);
         showApp(res.user, "AIVeo3 Studio");
         await window.AIVeo3Studio.init();
@@ -249,6 +258,7 @@
     syncTopBar,
     triggerPwaInstall,
     handleUnauthorized() {
+      invalidateCache();
       setToken("");
       showLogin();
     },

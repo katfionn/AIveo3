@@ -1,0 +1,71 @@
+/* Obsidian Glass UI v1.0.0 — Unified Design Tokens & Base Primitives
+ * Open-source specification tokens shared by AIVeo3 Studio & compatible apps.
+ * License: MIT
+ */
+
+:root {
+  /* Color & Surface Hierarchy */
+  --og-bg-deep: #060913;
+  --og-surface: #0b0e15;
+  --og-surface-low: #10131a;
+  --og-surface-container: #191b23;
+  --og-surface-high: #1d2027;
+  --og-bg-card: rgba(13, 20, 36, 0.34);
+  --og-bg-subcard: rgba(16, 22, 38, 0.48);
+  --og-bg-popover: rgba(11, 16, 30, 0.88);
+  --og-bg-input: rgba(9, 14, 26, 0.72);
+
+  /* Borders & Specular */
+  --og-border-glass: rgba(148, 163, 184, 0.16);
+  --og-border-strong: rgba(177, 198, 249, 0.28);
+  --og-border-specular: rgba(255, 255, 255, 0.20);
+
+  /* Typography Colors */
+  --og-text-primary: #e6e9f2;
+  --og-text-secondary: #a6abba;
+  --og-text-muted: #727785;
+
+  /* Brand & Semantic Accents */
+  --og-primary: #4d8eff;
+  --og-primary-soft: rgba(77, 142, 255, 0.16);
+  --og-accent-indigo: #6366f1;
+  --og-accent-glow: rgba(77, 142, 255, 0.34);
+  --og-success: #22c55e;
+  --og-warning: #f59e0b;
+  --og-danger: #ef4444;
+
+  /* Spacing Rhythm (4px / 8px Grid) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Button & Control Heights */
+  --ctl-h-xs: 30px;
+  --ctl-h-sm: 36px;
+  --ctl-h-md: 42px;
+  --ctl-h-lg: 48px;
+  --ctl-h-input: 46px;
+
+  /* Smooth Organic Corner Radii */
+  --radius-xs: 10px;
+  --radius-sm: 12px;
+  --radius-md: 16px;
+  --radius-lg: 22px;
+  --radius-xl: 26px;
+  --radius-pill: 9999px;
+
+  /* Blur & Elevation */
+  --blur-card: 16px;
+  --blur-popover: 22px;
+  --shadow-card: inset 0 1px 0 var(--og-border-specular), 0 18px 46px rgba(0, 0, 0, 0.36);
+  --shadow-popover: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 24px 64px rgba(0, 0, 0, 0.58);
+
+  /* Motion */
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring-snappy: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-spring-pop: cubic-bezier(0.34, 1.36, 0.64, 1);
+}
