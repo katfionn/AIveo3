@@ -1,7 +1,7 @@
 /* AIVeo3 Admin Console v2.3 — Observability Logs (Legacy v1 Compat), Provider Editor (FastGPT-grade depth), Live API Model Sync, Global Media Library, WebDAV & Users */
 
 (function () {
-  const { request, toast, mediaUrlWithAuth } = window.AIVeo3API;
+  const { request, cachedRequest, getCached, invalidateCache, toast, mediaUrlWithAuth } = window.AIVeo3API;
 
   const state = {
     tab: "overview",
@@ -14,6 +14,7 @@
     editDraft: null,
     editTab: "basic",
     editModelSearch: "",
+    tabSeq: 0,
   };
 
   const CAP_LABELS = {
@@ -238,30 +239,52 @@
     document.getElementById("log-modal").classList.remove("hidden");
   }
 
+  function renderAdminSkeleton(kind = "table") {
+    const root = document.getElementById("admin-content");
+    if (!root) return;
+    if (kind === "overview") {
+      root.innerHTML = `
+        <div class="kpi-grid">
+          ${Array.from({ length: 4 }).map(() => `<div class="glass-card skeleton-kpi-card"><div class="shimmer-layer"></div></div>`).join("")}
+        </div>
+        <div class="glass-card skeleton-panel-card"><div class="shimmer-layer"></div></div>
+      `;
+    } else {
+      root.innerHTML = `
+        <div class="glass-card skeleton-panel-card" style="min-height:220px;"><div class="shimmer-layer"></div></div>
+        <div class="glass-card skeleton-panel-card" style="min-height:260px;"><div class="shimmer-layer"></div></div>
+      `;
+    }
+  }
+
   async function switchTab(tab) {
     state.tab = tab;
+    const seq = ++state.tabSeq;
     const subTitle = document.getElementById("aosp-subbar-title");
     if (subTitle) subTitle.textContent = TAB_TITLES[tab] || "后台管理";
     document.querySelectorAll(".admin-nav-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.tab === tab);
     });
-    if (tab === "overview") await renderOverviewTab();
-    else if (tab === "providers") await renderProvidersTab();
-    else if (tab === "media") await renderMediaLibraryTab();
-    else if (tab === "webdav") await renderWebdavTab();
-    else if (tab === "users") await renderUsersTab();
+    if (tab === "overview") await renderOverviewTab(seq);
+    else if (tab === "providers") await renderProvidersTab(seq);
+    else if (tab === "media") await renderMediaLibraryTab(seq);
+    else if (tab === "webdav") await renderWebdavTab(seq);
+    else if (tab === "users") await renderUsersTab(seq);
   }
 
   /* ================================================================
      1. Overview & Human-Readable LLM Observability Logs (v1 + v2.3)
      ================================================================ */
-  async function renderOverviewTab() {
+  async function renderOverviewTab(seq = state.tabSeq) {
     const root = document.getElementById("admin-content");
-    root.innerHTML = `<div class="glass-card" style="padding:20px;">加载监控指标与日志中...</div>`;
+    if (!getCached("/api/admin/metrics", 25000) || !getCached("/api/admin/logs?limit=40", 25000)) {
+      renderAdminSkeleton("overview");
+    }
     const [metrics, logsRes] = await Promise.all([
-      request("/api/admin/metrics"),
-      request("/api/admin/logs?limit=40"),
+      cachedRequest("/api/admin/metrics", { ttlMs: 25000 }),
+      cachedRequest("/api/admin/logs?limit=40", { ttlMs: 25000 }),
     ]);
+    if (seq !== state.tabSeq) return;
 
     root.innerHTML = `
       <div class="kpi-grid">
@@ -378,12 +401,16 @@
     return out;
   }
 
-  async function renderProvidersTab() {
+  async function renderProvidersTab(seq = state.tabSeq) {
     const root = document.getElementById("admin-content");
+    if (!getCached("/api/admin/providers/catalog", 60000) || !getCached("/api/admin/accounts", 25000)) {
+      renderAdminSkeleton("table");
+    }
     const [catalog, accRes] = await Promise.all([
-      request("/api/admin/providers/catalog"),
-      request("/api/admin/accounts"),
+      cachedRequest("/api/admin/providers/catalog", { ttlMs: 60000 }),
+      cachedRequest("/api/admin/accounts", { ttlMs: 25000 }),
     ]);
+    if (seq !== state.tabSeq) return;
     state.catalog = catalog;
     state.accounts = accRes.accounts || [];
     state.fetchedModels = [];
@@ -654,7 +681,7 @@
           body: JSON.stringify({ name, variant_id, credentials, enabled_models, models_catalog, is_enabled: true }),
         });
         toast("服务商账号及实时模型列表已保存");
-        await renderProvidersTab();
+        invalidateCache("/api/admin/accounts"); invalidateCache("/api/models"); await renderProvidersTab();
       } catch (err) {
         toast(err.message, true);
       }
@@ -696,7 +723,7 @@
             const res = await request(`/api/admin/accounts/${acc.id}/sync-models`, { method: "POST" });
             if (res.ok) {
               toast(`✓ 已同步 ${(res.models || []).length} 个模型（启用 ${(res.enabled_models || []).length} 个）`);
-              await renderProvidersTab();
+              invalidateCache("/api/admin/accounts"); invalidateCache("/api/models"); await renderProvidersTab();
             } else {
               toast(`✗ ${res.message || "同步模型失败"}`, true);
             }
@@ -717,12 +744,12 @@
             method: "PUT",
             body: JSON.stringify({ is_enabled: !acc.is_enabled }),
           });
-          await renderProvidersTab();
+          invalidateCache("/api/admin/accounts"); invalidateCache("/api/models"); await renderProvidersTab();
         };
         tr.querySelector(".del-btn").onclick = async () => {
           if (!confirm(`确认删除服务商账号「${acc.name}」？`)) return;
           await request(`/api/admin/accounts/${acc.id}`, { method: "DELETE" });
-          await renderProvidersTab();
+          invalidateCache("/api/admin/accounts"); invalidateCache("/api/models"); await renderProvidersTab();
         };
         tbody.appendChild(tr);
       });
@@ -1329,7 +1356,7 @@
       });
       toast("服务商配置已更新");
       closeProviderEditModal();
-      await renderProvidersTab();
+      invalidateCache("/api/admin/accounts"); invalidateCache("/api/models"); await renderProvidersTab();
     } catch (err) {
       toast(err.message || "保存失败", true);
     } finally {
@@ -1341,13 +1368,16 @@
   /* ================================================================
      3. Global Media Library (Storage & Creator Attribution)
      ================================================================ */
-  async function renderMediaLibraryTab() {
+  async function renderMediaLibraryTab(seq = state.tabSeq) {
     const root = document.getElementById("admin-content");
-    root.innerHTML = `<div class="glass-card" style="padding:20px;">加载全站媒体资源库中...</div>`;
+    if (!getCached("/api/admin/media?limit=80", 25000)) {
+      renderAdminSkeleton("table");
+    }
     const [mediaRes, usersRes] = await Promise.all([
-      request("/api/admin/media?limit=80"),
-      request("/api/admin/users"),
+      cachedRequest("/api/admin/media?limit=80", { ttlMs: 25000 }),
+      cachedRequest("/api/admin/users", { ttlMs: 45000 }),
     ]);
+    if (seq !== state.tabSeq) return;
     const users = usersRes.users || [];
 
     root.innerHTML = `
@@ -1415,7 +1445,7 @@
           if (!confirm(`确认删除媒体「${m.filename}」？`)) return;
           await request(`/api/admin/media/${m.id}`, { method: "DELETE" });
           toast("媒体记录已删除");
-          await renderMediaLibraryTab();
+          invalidateCache("/api/admin/media"); await renderMediaLibraryTab();
         };
         tbody.appendChild(tr);
       });
@@ -1441,9 +1471,13 @@
   /* ================================================================
      4. WebDAV Storage Offload Config
      ================================================================ */
-  async function renderWebdavTab() {
+  async function renderWebdavTab(seq = state.tabSeq) {
     const root = document.getElementById("admin-content");
-    const settings = await request("/api/admin/settings");
+    if (!getCached("/api/admin/settings", 30000)) {
+      renderAdminSkeleton("table");
+    }
+    const settings = await cachedRequest("/api/admin/settings", { ttlMs: 30000 });
+    if (seq !== state.tabSeq) return;
     const w = settings.webdav || {};
     root.innerHTML = `
       <div class="glass-card" style="padding:20px;">
@@ -1520,9 +1554,13 @@
   /* ================================================================
      5. User Account Management
      ================================================================ */
-  async function renderUsersTab() {
+  async function renderUsersTab(seq = state.tabSeq) {
     const root = document.getElementById("admin-content");
-    const res = await request("/api/admin/users");
+    if (!getCached("/api/admin/users", 30000)) {
+      renderAdminSkeleton("table");
+    }
+    const res = await cachedRequest("/api/admin/users", { ttlMs: 30000 });
+    if (seq !== state.tabSeq) return;
     const users = res.users || [];
     root.innerHTML = `
       <div class="glass-card" style="padding:20px;">
@@ -1579,7 +1617,7 @@
           }),
         });
         toast("用户创建成功");
-        await renderUsersTab();
+        invalidateCache("/api/admin/users"); await renderUsersTab();
       } catch (err) {
         toast(err.message, true);
       }
@@ -1612,13 +1650,13 @@
       };
       tr.querySelector(".toggle-user-btn").onclick = async () => {
         await request(`/api/admin/users/${u.id}`, { method: "PUT", body: JSON.stringify({ is_active: !u.is_active }) });
-        await renderUsersTab();
+        invalidateCache("/api/admin/users"); await renderUsersTab();
       };
       tr.querySelector(".del-user-btn").onclick = async () => {
         if (!confirm(`确认删除账号「${u.username}」？`)) return;
         try {
           await request(`/api/admin/users/${u.id}`, { method: "DELETE" });
-          await renderUsersTab();
+          invalidateCache("/api/admin/users"); await renderUsersTab();
         } catch (err) {
           toast(err.message, true);
         }
