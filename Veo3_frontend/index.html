@@ -16,8 +16,9 @@
   <link rel="icon" type="image/png" href="/assets/logo.png" />
   <link rel="shortcut icon" type="image/png" href="/assets/logo.png" />
   <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png" />
-  <link rel="preload" href="/styles/glass-theme.css?v=2.3.2" as="style" />
-  <link rel="stylesheet" href="/styles/glass-theme.css?v=2.3.2" />
+  <link rel="stylesheet" href="/styles/obsidian-tokens.css?v=2.4.0" />
+  <link rel="preload" href="/styles/glass-theme.css?v=2.4.0" as="style" />
+  <link rel="stylesheet" href="/styles/glass-theme.css?v=2.4.0" />
 </head>
 <body>
   <!-- GPU-Composited Volumetric Ray-Traced Ambient Backdrop -->
@@ -62,16 +63,13 @@
     <!-- Morphing Fixed Top Glass Navigation Bar -->
     <header id="top-glass-bar" class="top-bar glass-panel">
       <div class="top-bar-left">
-        <!-- Mobile Drawer Hamburger -->
         <button id="mobile-drawer-btn" class="btn-icon mobile-only" aria-label="打开会话抽屉">☰</button>
 
-        <!-- Default Brand Area -->
         <div id="top-bar-brand" class="brand-cluster">
-          <img src="/assets/logo.png" alt="Logo" class="brand-logo-sm" width="30" height="30" onerror="this.style.display='none'" />
+          <img src="/assets/logo.png" alt="Logo" class="brand-logo-sm" width="32" height="32" onerror="this.style.display='none'" />
           <span id="site-title" class="top-brand-name">AIVeo3 Studio</span>
         </div>
 
-        <!-- Morphing Scrolled Context Title -->
         <div id="top-bar-scrolled-title" class="scrolled-title-cluster hidden">
           <button id="scrolled-back-btn" class="btn-icon btn-sm hidden" aria-label="返回">←</button>
           <div class="scrolled-title-text">
@@ -82,17 +80,14 @@
       </div>
 
       <div class="top-bar-right">
-        <!-- Split Oval Pill: + 新会话 | 历史对话 (Desktop) -->
         <div id="top-split-pill" class="split-oval-pill desktop-only">
           <button id="top-new-session-btn" class="split-pill-left" type="button">+ 新会话</button>
           <span class="split-divider"></span>
           <button id="top-history-btn" class="split-pill-right" type="button" title="历史会话">历史</button>
         </div>
 
-        <!-- Mobile Quick New Session -->
         <button id="mobile-new-session-btn" class="btn-primary btn-sm mobile-only" type="button">+ 新会话</button>
 
-        <!-- Fixed Account Pill + Dropdown -->
         <div class="account-menu-wrap" id="account-menu-wrap">
           <button id="account-menu-btn" class="user-chip" type="button" aria-haspopup="menu" aria-expanded="false">
             <span id="user-avatar" class="avatar-dot">A</span>
@@ -158,52 +153,100 @@
         <span>回到最新消息</span>
       </button>
 
-      <!-- Fixed Bottom Stitch Morphing Pill-to-Expanded Studio Composer -->
+      <!-- Fixed Bottom Obsidian-Sapphire Morphing Studio Composer (v2.4 Progressive Disclosure) -->
       <div id="morph-composer" class="composer-dock" data-expanded="false">
         <div id="composer-shell" class="glass-card composer-sheet composer-collapsed">
-          <!-- Resting Pill Row (Desktop collapsed state, matches Stitch) -->
+          <!-- Resting Pill Row -->
           <div id="composer-pill-row" class="composer-pill-row">
-            <button id="pill-mode-badge" type="button" class="pill-mode-badge" title="展开切换模式与参数">
+            <button id="pill-mode-badge" type="button" class="pill-mode-badge" title="展开切换模式、调色盘与参数">
               <span id="pill-mode-icon" aria-hidden="true">🎬</span>
               <span id="pill-mode-label">文生视频</span>
-              <span class="pill-tune-icon" aria-hidden="true">⚙</span>
+              <span class="pill-tune-icon" aria-hidden="true">▾</span>
             </button>
             <input id="composer-quick-input" type="text" class="composer-quick-input"
-                   placeholder="描述你想创作的视频或图像，点击展开切换工作流、参数与模型..." autocomplete="off" />
+                   placeholder="描述你想创作的画面，点击展开切换模式、调色盘与参数..." autocomplete="off" />
             <button id="pill-expand-attach-btn" type="button" class="pill-icon-btn" title="展开并上传参考素材" aria-label="上传参考素材">📎</button>
             <button id="pill-quick-submit-btn" type="button" class="btn-primary btn-sm pill-send-btn">↑ 生成</button>
           </div>
 
-          <!-- Expanded Studio Composer Panel -->
+          <!-- Expanded Obsidian Studio Composer Panel -->
           <div id="composer-expanded-panel" class="composer-expanded-panel hidden">
-            <!-- Top Row: Categorized Capability Groups + Submodes + Model Pill -->
-            <div class="composer-toolbar">
-              <div class="cap-groups" id="cap-group-tabs" role="tablist">
-                <button type="button" class="group-pill active" data-group="video">视频创作</button>
-                <button type="button" class="group-pill" data-group="image">图像创作</button>
-                <button type="button" class="group-pill" data-group="commercial">商业工作流</button>
+            <div class="composer-workspace-grid">
+              <!-- Left Vertical Creative Domain Rail (Desktop) -->
+              <div class="composer-domain-rail" id="cap-group-tabs" role="tablist" aria-label="创作大类">
+                <button type="button" class="domain-rail-btn active" data-group="video" title="视频创作（文生 / 图生 / 视频编辑）" aria-label="视频创作">
+                  <span class="domain-rail-ico" aria-hidden="true">🎬</span>
+                  <span class="domain-rail-txt">视频</span>
+                </button>
+                <button type="button" class="domain-rail-btn" data-group="image" title="图像创作（文生图 / 图像编辑与画笔）" aria-label="图像创作">
+                  <span class="domain-rail-ico" aria-hidden="true">🖼</span>
+                  <span class="domain-rail-txt">图片</span>
+                </button>
+                <button type="button" class="domain-rail-btn" data-group="commercial" title="场景模板（TVC 广告制片 / 全球电商产品图）" aria-label="场景模板">
+                  <span class="domain-rail-ico" aria-hidden="true">✦</span>
+                  <span class="domain-rail-txt">模板</span>
+                </button>
               </div>
-              <div class="submode-pills" id="submode-pills"></div>
-              <div class="model-select-pill">
-                <select id="model-select" class="glass-select compact-select" data-drop="up" aria-label="选择模型"></select>
-              </div>
-            </div>
 
-            <div id="no-model-warning" class="alert-banner hidden">
-              当前功能模式暂无可用模型。请联系管理员前往「管理后台 → 服务商与模型配置」添加支持该能力的服务商账号。
-            </div>
+              <!-- Main Composer Body -->
+              <div class="composer-main-col">
+                <!-- Clean Top Control Strip -->
+                <div class="composer-top-strip">
+                  <div class="composer-strip-left">
+                    <!-- Submode Dropdown Trigger Pill -->
+                    <button type="button" id="composer-submode-btn" class="composer-ctl-pill submode-trigger-pill" aria-haspopup="menu" aria-expanded="false">
+                      <span id="composer-submode-icon" aria-hidden="true">🎬</span>
+                      <span id="composer-submode-label">文生视频</span>
+                      <span class="ctl-chevron" aria-hidden="true">▾</span>
+                    </button>
+                    <span id="composer-mode-hint" class="composer-inline-hint desktop-only"></span>
+                  </div>
 
-            <!-- Dynamic Form Fields (Structured TVC / Global E-Commerce / Video Edit / Image Edit / Prompt) -->
-            <form id="studio-form" class="composer-form">
-              <div id="mode-form-fields" class="mode-fields-area"></div>
-              <div class="composer-submit-row">
-                <span id="composer-mode-hint" class="muted-text composer-hint desktop-only"></span>
-                <div style="display:flex;align-items:center;gap:8px;margin-left:auto;">
-                  <button type="button" id="composer-collapse-btn" class="btn-ghost btn-sm desktop-only" title="收起为紧凑胶囊">收起</button>
-                  <button type="submit" id="studio-submit-btn" class="btn-primary touch-target">✦ 开始生成</button>
+                  <div class="composer-strip-right">
+                    <!-- Model Selector Pill (Desktop) -->
+                    <div class="model-select-pill desktop-only">
+                      <select id="model-select" class="glass-select compact-select" data-drop="up" aria-label="选择模型"></select>
+                    </div>
+
+                    <!-- Color Palette Picker Pill -->
+                    <button type="button" id="composer-palette-btn" class="composer-ctl-pill palette-trigger-pill" title="选择或自定义画面调色盘">
+                      <span class="palette-btn-dot" aria-hidden="true">🎨</span>
+                      <span id="composer-palette-label">调色盘</span>
+                      <span id="composer-palette-clear" class="palette-clear-x hidden" title="清除调色盘" aria-label="清除调色盘">✕</span>
+                    </button>
+
+                    <!-- Consolidated Parameters Popover / Mobile Sheet Trigger -->
+                    <button type="button" id="composer-settings-btn" class="composer-ctl-pill settings-summary-pill" aria-haspopup="dialog" aria-expanded="false">
+                      <span id="composer-settings-summary" class="mono-num">16:9 · 5s</span>
+                      <span class="ctl-sliders-ico" aria-hidden="true">⚙</span>
+                    </button>
+
+                    <!-- Collapse Chevron -->
+                    <button type="button" id="composer-collapse-btn" class="composer-ctl-icon-btn" title="收起创作栏" aria-label="收起创作栏">⌄</button>
+                  </div>
                 </div>
+
+                <div id="no-model-warning" class="alert-banner hidden">
+                  当前功能模式暂无可用模型。请联系管理员前往「管理后台 → 服务商与模型配置」添加支持该能力的服务商账号。
+                </div>
+
+                <!-- Dynamic Form Area -->
+                <form id="studio-form" class="composer-form">
+                  <div id="mode-form-fields" class="mode-fields-area"></div>
+
+                  <!-- Bottom Visual Media Strip & Submit Row -->
+                  <div class="composer-footer-row">
+                    <div id="composer-media-strip" class="composer-media-strip"></div>
+                    <div class="composer-submit-actions">
+                      <button type="submit" id="studio-submit-btn" class="btn-primary composer-send-btn touch-target">
+                        <span>✦</span>
+                        <span>开始生成</span>
+                      </button>
+                    </div>
+                  </div>
+                </form>
               </div>
-            </form>
+            </div>
           </div>
         </div>
       </div>
@@ -349,7 +392,59 @@
     </main>
   </div>
 
-  <!-- Web Centered History Conversations Modal (Stitch Design: No Close Button, Click Outside / Esc to Close) -->
+  <!-- Portal Popover 1: Submode Picker Menu -->
+  <div id="composer-submode-popover" class="composer-popover glass-card hidden" role="menu" aria-label="切换创作模式">
+    <div class="popover-head-label">选择创作功能</div>
+    <div id="composer-submode-list" class="submode-popover-list"></div>
+  </div>
+
+  <!-- Portal Popover 2: Consolidated Parameters Popover (Desktop) / Bottom Sheet (Mobile) -->
+  <div id="composer-settings-backdrop" class="sheet-backdrop hidden"></div>
+  <div id="composer-settings-popover" class="composer-popover settings-popover glass-card hidden" role="dialog" aria-label="创作参数设置">
+    <div class="popover-header">
+      <div>
+        <div class="popover-title">参数设置</div>
+        <div class="popover-sub" id="settings-popover-sub">画幅比例、时长与模型配置</div>
+      </div>
+      <button type="button" id="composer-settings-close" class="btn-ghost btn-xs" aria-label="关闭设置">✕</button>
+    </div>
+    <div id="composer-settings-body" class="settings-popover-body"></div>
+  </div>
+
+  <!-- Portal Popover 3: Obsidian Color Palette Picker ("调色盘 / 色卡") -->
+  <div id="palette-backdrop" class="sheet-backdrop hidden"></div>
+  <div id="palette-popover" class="composer-popover palette-popover glass-card hidden" role="dialog" aria-label="画面调色盘">
+    <div class="popover-header">
+      <div class="palette-header-left">
+        <div class="popover-title">画面调色盘</div>
+        <div class="palette-tabs" id="palette-tabs" role="tablist">
+          <button type="button" class="palette-tab-btn active" data-ptab="all">所有配色</button>
+          <button type="button" class="palette-tab-btn" data-ptab="mine">我的配色</button>
+        </div>
+      </div>
+      <button type="button" id="palette-close-btn" class="btn-ghost btn-xs" aria-label="关闭调色盘">✕</button>
+    </div>
+
+    <!-- Inline Custom Palette Creator (hidden by default) -->
+    <div id="palette-creator-box" class="palette-creator-box hidden">
+      <div class="palette-creator-row">
+        <input id="palette-custom-name" type="text" class="glass-input" placeholder="输入自定义配色名称，如：霓虹赛博蓝" maxlength="20" />
+        <button type="button" id="palette-save-custom-btn" class="btn-primary btn-sm">保存方案</button>
+        <button type="button" id="palette-cancel-custom-btn" class="btn-ghost btn-sm">取消</button>
+      </div>
+      <div class="palette-swatches-editor" id="palette-swatches-editor">
+        <label class="swatch-pick-chip"><input type="color" value="#0F172A" data-swatch-idx="0" /><span>主暗调</span></label>
+        <label class="swatch-pick-chip"><input type="color" value="#1D4ED8" data-swatch-idx="1" /><span>主色调</span></label>
+        <label class="swatch-pick-chip"><input type="color" value="#38BDF8" data-swatch-idx="2" /><span>辅高亮</span></label>
+        <label class="swatch-pick-chip"><input type="color" value="#A78BFA" data-swatch-idx="3" /><span>点缀色</span></label>
+        <label class="swatch-pick-chip"><input type="color" value="#E0F2FE" data-swatch-idx="4" /><span>高光色</span></label>
+      </div>
+    </div>
+
+    <div id="palette-grid-body" class="palette-grid-body"></div>
+  </div>
+
+  <!-- Web Centered History Conversations Modal -->
   <div id="history-center-modal" class="history-center-backdrop hidden" role="dialog" aria-modal="true" aria-label="历史对话">
     <div id="history-center-dialog" class="glass-card history-center-dialog">
       <div class="history-search-wrap">
@@ -365,7 +460,7 @@
     <aside class="session-drawer glass-card" aria-label="历史会话列表">
       <div class="drawer-header">
         <h3>历史会话</h3>
-        <div style="display:flex;gap:8px;">
+        <div style="display:flex;gap:10px;">
           <button id="drawer-new-session-btn" class="btn-primary btn-xs" type="button">+ 新会话</button>
           <button id="drawer-close-btn" class="btn-ghost btn-xs" type="button">✕</button>
         </div>
@@ -379,7 +474,7 @@
     </aside>
   </div>
 
-  <!-- Media Lightbox Modal (On-demand full video/image viewer + WebDAV pull + Quick Edit) -->
+  <!-- Media Lightbox Modal -->
   <div id="media-modal" class="modal-backdrop hidden">
     <div class="glass-card modal-dialog modal-lg">
       <div class="modal-header">
@@ -397,8 +492,7 @@
     </div>
   </div>
 
-
-  <!-- Stitch-Style Brush Mask Editor Modal (Image Edit Inpainting) -->
+  <!-- Stitch-Style Brush Mask Editor Modal -->
   <div id="mask-editor-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="画笔局部编辑">
     <div class="glass-card modal-dialog mask-editor-dialog">
       <div class="modal-header mask-editor-header">
@@ -420,13 +514,13 @@
           <button type="button" id="mask-tool-eraser" class="mask-tool-btn" data-tool="eraser">⌫ 橡皮擦</button>
         </div>
         <div class="mask-size-group">
-          <span class="muted-text" style="font-size:11px;">笔刷</span>
+          <span class="muted-text" style="font-size:12px;">笔刷</span>
           <input type="range" id="mask-brush-size" min="8" max="96" value="34" />
-          <span id="mask-brush-size-val" class="mono-num" style="font-size:11px;min-width:34px;">34px</span>
+          <span id="mask-brush-size-val" class="mono-num" style="font-size:12px;min-width:36px;">34px</span>
         </div>
         <div class="mask-action-group">
-          <button type="button" id="mask-undo-btn" class="btn-ghost btn-xs">↶ 撤销</button>
-          <button type="button" id="mask-clear-btn" class="btn-ghost btn-xs">🗑 清空</button>
+          <button type="button" id="mask-undo-btn" class="btn-ghost btn-sm">↶ 撤销</button>
+          <button type="button" id="mask-clear-btn" class="btn-ghost btn-sm">🗑 清空</button>
           <button type="button" id="mask-apply-btn" class="btn-primary btn-sm">✓ 应用画笔蒙版</button>
         </div>
       </div>
@@ -438,8 +532,8 @@
     <div class="glass-card modal-dialog">
       <div class="modal-header">
         <h3 id="log-modal-title">调用日志详情</h3>
-        <div style="display:flex;gap:8px;">
-          <button id="log-raw-toggle-btn" class="btn-ghost btn-xs" type="button">原始 JSON</button>
+        <div style="display:flex;gap:10px;">
+          <button id="log-raw-toggle-btn" class="btn-ghost btn-sm" type="button">原始 JSON</button>
           <button id="log-modal-close" class="btn-ghost btn-sm" type="button">关闭 ✕</button>
         </div>
       </div>
@@ -463,7 +557,7 @@
     </div>
   </div>
 
-  <!-- Admin Edit Provider Account Modal (FastGPT-inspired feature depth in Obsidian-Sapphire Glass UI) -->
+  <!-- Admin Edit Provider Account Modal -->
   <div id="provider-edit-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="编辑服务商与模型配置">
     <div class="glass-card modal-dialog modal-xl provider-edit-dialog">
       <div class="modal-header">
@@ -488,11 +582,11 @@
     </div>
   </div>
 
-  <script defer src="/js/glass-ui.js?v=2.3.2"></script>
-  <script defer src="/js/raytrace.js?v=2.3.2"></script>
-  <script defer src="/js/api.js?v=2.3.2"></script>
-  <script defer src="/js/studio.js?v=2.3.2"></script>
-  <script defer src="/js/admin.js?v=2.3.2"></script>
-  <script defer src="/js/main.js?v=2.3.2"></script>
+  <script defer src="/js/glass-ui.js?v=2.4.0"></script>
+  <script defer src="/js/raytrace.js?v=2.4.0"></script>
+  <script defer src="/js/api.js?v=2.4.0"></script>
+  <script defer src="/js/studio.js?v=2.4.0"></script>
+  <script defer src="/js/admin.js?v=2.4.0"></script>
+  <script defer src="/js/main.js?v=2.4.0"></script>
 </body>
 </html>
