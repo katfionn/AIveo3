@@ -1,0 +1,293 @@
+/* ============================================================================
+   AIVeo3 v2.5.0 — Viewport-Pinned Composer, Single-Row Top Strip,
+   Visual Template Picker Modal, Aspect-Accurate Media Frames & Bespoke SVG Icons
+   ============================================================================ */
+
+/* 1. Opacity-only view enter animation (prevents CSS transform from breaking position:fixed descendants) */
+@keyframes viewEnter {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+#morph-composer.composer-dock {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(24px + var(--safe-bottom));
+  z-index: 420;
+}
+
+/* 2. Bespoke Geometric SVG Icon Alignment */
+.ui-ico {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  display: inline-block;
+  vertical-align: middle;
+}
+.ui-ico-xs { width: 12px; height: 12px; }
+.ui-ico-sm { width: 14px; height: 14px; }
+.ui-ico-lg { width: 26px; height: 26px; }
+
+.ico-slot,
+.dd-item-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.btn-ghost,
+.btn-primary,
+.split-pill-left,
+.mask-tool-btn,
+.media-corner-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.domain-rail-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.domain-rail-ico .ui-ico {
+  width: 18px;
+  height: 18px;
+}
+.aosp-icon .ui-ico {
+  width: 18px;
+  height: 18px;
+}
+
+/* 3. Compact Left Domain Rail (Zero Dead Vertical Space) */
+.composer-workspace-grid {
+  align-items: start;
+}
+.composer-domain-rail {
+  align-self: start;
+  justify-content: flex-start;
+  padding: 5px;
+  gap: 5px;
+}
+
+/* 4. Single-Row Composer Top Control Strip (Desktop) */
+@media (min-width: 861px) {
+  .composer-top-strip {
+    flex-wrap: nowrap;
+    gap: 10px;
+  }
+  .composer-strip-left,
+  .composer-strip-right {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  .composer-top-strip .model-select-pill {
+    min-width: 150px;
+    max-width: 210px;
+  }
+}
+
+.template-trigger-pill.has-template {
+  background: linear-gradient(135deg, rgba(77, 142, 255, 0.24), rgba(99, 102, 241, 0.22));
+  border-color: rgba(147, 197, 253, 0.45);
+  color: #eef5ff;
+  box-shadow: 0 4px 14px rgba(77, 142, 255, 0.18);
+}
+
+/* Collapsible optional template fields */
+.tpl-more-details {
+  margin-top: 8px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(177, 198, 249, 0.10);
+  padding: 8px 12px;
+}
+.tpl-more-details > summary {
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tpl-more-details > summary::-webkit-details-marker {
+  display: none;
+}
+.tpl-more-details > summary::before {
+  content: "+";
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: rgba(177, 198, 249, 0.12);
+  font-size: 12px;
+  line-height: 1;
+}
+.tpl-more-details[open] > summary::before {
+  content: "−";
+}
+
+/* 5. Visual Template Picker Modal */
+.template-modal-dialog {
+  width: min(860px, 94vw);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  padding: 20px 22px;
+  gap: 16px;
+}
+.template-modal-header {
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(177, 198, 249, 0.12);
+}
+.template-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+  gap: 14px;
+  overflow-y: auto;
+  padding: 2px 2px 6px;
+}
+.template-card {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  padding: 0;
+  border-radius: 16px;
+  overflow: hidden;
+  background: rgba(13, 19, 36, 0.78);
+  border: 1px solid rgba(177, 198, 249, 0.14);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: transform 180ms var(--ease-spring-snappy), border-color 180ms ease, box-shadow 180ms ease;
+}
+.template-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(147, 197, 253, 0.42);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42);
+}
+.template-card.active {
+  border-color: rgba(96, 165, 250, 0.85);
+  box-shadow: 0 0 0 2px rgba(77, 142, 255, 0.28), 0 12px 28px rgba(0, 0, 0, 0.45);
+}
+.template-card-cover {
+  position: relative;
+  width: 100%;
+  max-height: 200px;
+  overflow: hidden;
+  background: rgba(8, 12, 24, 0.9);
+}
+.template-card-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 280ms ease;
+}
+.template-card:hover .template-card-cover img {
+  transform: scale(1.04);
+}
+.template-card-badges {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.tpl-tag {
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #f1f5f9;
+  background: rgba(6, 10, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(8px);
+}
+.tpl-active-mark {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(59, 130, 246, 0.9);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.4);
+}
+.template-card-body {
+  padding: 12px 13px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.template-card-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #f8fafc;
+}
+.template-card-desc {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 6. Aspect-Ratio-Accurate Waterfall Preview Frames (Zero Cropping) */
+.ai-media-frame-wrap {
+  display: flex;
+  justify-content: flex-start;
+  width: 100%;
+}
+.ai-media-frame {
+  position: relative;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  min-width: 180px;
+  min-height: 200px;
+  max-height: 440px;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: rgba(9, 13, 24, 0.85);
+  border: 1px solid rgba(177, 198, 249, 0.12);
+  cursor: pointer;
+}
+.ai-media-frame.is-loading {
+  width: 100%;
+  max-width: 480px;
+}
+.ai-media-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+@media (max-width: 860px) {
+  #morph-composer.composer-dock {
+    width: calc(100% - 16px);
+    bottom: calc(10px + var(--safe-bottom));
+  }
+  .template-card-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .template-card-cover {
+    max-height: 150px;
+  }
+  .ai-media-frame {
+    max-height: 360px;
+  }
+}

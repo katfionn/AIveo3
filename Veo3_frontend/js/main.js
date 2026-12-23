@@ -111,7 +111,6 @@
   function animateViewEnter(el) {
     if (!el) return;
     el.classList.remove("view-entering");
-    // Single micro-task toggle without synchronous reflow thrash
     requestAnimationFrame(() => {
       el.classList.add("view-entering");
     });
@@ -136,11 +135,15 @@
     const studioEl = document.getElementById("studio-view");
     const portfolioEl = document.getElementById("portfolio-view");
     const adminEl = document.getElementById("admin-view");
+    const composerDock = document.getElementById("morph-composer");
+    const scrollLatestBtn = document.getElementById("scroll-latest-btn");
 
-    // Zero-blank-flash direct DOM toggle (no startViewTransition full-page snapshot)
+    // Zero-blank-flash direct DOM toggle
     studioEl.classList.toggle("hidden", view !== "studio");
     portfolioEl.classList.toggle("hidden", view !== "portfolio");
     adminEl.classList.toggle("hidden", view !== "admin");
+    if (composerDock) composerDock.classList.toggle("hidden", view !== "studio");
+    if (scrollLatestBtn && view !== "studio") scrollLatestBtn.classList.add("hidden");
 
     if (prevView !== view) {
       animateViewEnter(view === "studio" ? studioEl : view === "portfolio" ? portfolioEl : adminEl);

@@ -139,11 +139,11 @@
     document.body.classList.toggle("eco-mode", ecoMode);
     const label = document.getElementById("eco-mode-label");
     if (label) {
-      label.textContent = ecoMode ? "✧ 光追特效：省电" : "✧ 光追特效：标准";
+      label.textContent = ecoMode ? "光追特效：省电" : "光追特效：标准";
     }
     const drawerBtn = document.getElementById("drawer-eco-btn");
     if (drawerBtn) {
-      drawerBtn.textContent = ecoMode ? "✧ 省电" : "✧ 标准";
+      const sp = drawerBtn.querySelector("span"); if (sp) sp.textContent = ecoMode ? "省电" : "标准"; else drawerBtn.textContent = ecoMode ? "省电" : "标准";
     }
     const aospSub = document.getElementById("aosp-sub-eco");
     const aospPill = document.getElementById("aosp-eco-pill");

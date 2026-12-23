@@ -1,15 +1,17 @@
-const CACHE_NAME = "aiveo3-shell-v2.4.0";
+const CACHE_NAME = "aiveo3-shell-v2.5.0";
 const APP_SHELL = [
   "/",
   "/manifest.webmanifest",
-  "/styles/obsidian-tokens.css?v=2.4.0",
-  "/styles/glass-theme.css?v=2.4.0",
-  "/js/glass-ui.js?v=2.4.0",
-  "/js/raytrace.js?v=2.4.0",
-  "/js/api.js?v=2.4.0",
-  "/js/studio.js?v=2.4.0",
-  "/js/admin.js?v=2.4.0",
-  "/js/main.js?v=2.4.0",
+  "/styles/obsidian-tokens.css?v=2.5.0",
+  "/styles/glass-theme.css?v=2.5.0",
+  "/styles/v250-polish.css?v=2.5.0",
+  "/js/icons.js?v=2.5.0",
+  "/js/glass-ui.js?v=2.5.0",
+  "/js/raytrace.js?v=2.5.0",
+  "/js/api.js?v=2.5.0",
+  "/js/studio.js?v=2.5.0",
+  "/js/admin.js?v=2.5.0",
+  "/js/main.js?v=2.5.0",
   "/assets/logo.png"
 ];
 
