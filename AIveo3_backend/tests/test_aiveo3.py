@@ -969,7 +969,7 @@ def test_v266_model_capabilities_audit_and_custom_override(client):
 
     veo3 = model_capabilities.resolve_model_capabilities({"vendor": "google"}, "veo-3.0-generate-preview")
     assert veo3["media_type"] == "video"
-    assert {"text2video", "img2video", "video_edit"}.issubset(set(veo3["capabilities"]))
+    assert {"text2video", "img2video", "video_extend"}.issubset(set(veo3["capabilities"]))
 
     mm_dir = model_capabilities.resolve_model_capabilities({"vendor": "minimax"}, "T2V-01-Director")
     assert mm_dir["media_type"] == "video"
@@ -1002,7 +1002,7 @@ def test_v266_model_capabilities_audit_and_custom_override(client):
             "capabilities": ["text2video", "video_edit"],
             "aspect_ratios": ["16:9", "9:16"],
             "durations": [5, 10],
-            "custom_override": True,
+            "is_custom": True,
         },
     )
     assert edited["capabilities"] == ["text2video", "video_edit"]
@@ -1187,7 +1187,8 @@ def test_v266_multi_ref_images_and_mentioned_media_keys_and_admin_single_model_a
         },
     )
     assert upd.status_code == 200
-    assert upd.get_json()["model"]["custom_override"] is True
+    assert upd.get_json()["model"]["is_custom"] is False
+    assert upd.get_json()["model"]["name"] == "GPT Image 1.5 Pro"
     assert upd.get_json()["model"]["name"] == "GPT Image 1.5 Pro"
 
     # Admin list accounts includes normalized models_catalog and active_text_model key
@@ -1242,3 +1243,97 @@ def test_v266_multi_ref_images_and_mentioned_media_keys_and_admin_single_model_a
     # Session message input_media should also contain all 3 attachments
     msgs = client.get(f"/api/sessions/{sess_id}", headers=admin_hdr).get_json()["messages"]
     assert len(msgs[0]["input_media"]) == 3
+
+
+def test_v267_vendor_hls_and_custom_vs_official_editability_and_full_caps(client):
+    """Verify:
+    1. /vendor/hls.min.js returns 200 JS for HLS segmented playback.
+    2. Official synced models (is_custom=False) keep capabilities/params read-only;
+       Custom models (is_custom=True) allow full capability & parameter editing.
+    3. Expanded official capabilities (first_last_frame, ref2video, video_extend, ref2image)
+       are synced and reported in /api/models supported_capabilities.
+    """
+    # 1. Local vendor hls.min.js must be served directly (never 404)
+    hls_resp = client.get("/vendor/hls.min.js?v=1.5.18")
+    assert hls_resp.status_code == 200
+    assert len(hls_resp.data) > 50000
+
+    headers = _login(client)
+
+    # Create provider account with both an official model (veo-3.1-generate-001) and a custom model
+    acc_resp = client.post(
+        "/api/admin/accounts",
+        json={
+            "name": "v267-cap-check",
+            "variant_id": "google_gemini_api",
+            "priority": 5,
+            "is_enabled": True,
+            "credentials": {"api_key": "AIzaSy-test-v267"},
+            "enabled_models": ["veo-3.1-generate-001", "gemini-2.5-flash-image", "my-custom-v267"],
+            "models_catalog": [
+                {"id": "veo-3.1-generate-001", "name": "Veo 3.1", "is_custom": False},
+                {"id": "gemini-2.5-flash-image", "name": "Gemini Image", "is_custom": False},
+                {
+                    "id": "my-custom-v267",
+                    "name": "My Custom Model",
+                    "is_custom": True,
+                    "media_type": "video",
+                    "capabilities": ["text2video", "ref2video"],
+                    "aspect_ratios": ["16:9"],
+                    "durations": [5],
+                },
+            ],
+        },
+        headers=headers,
+    )
+    assert acc_resp.status_code == 201
+    acc_id = acc_resp.get_json()["id"]
+
+    # 2a. Official model: attempting to tamper with official capabilities MUST NOT overwrite them
+    tamper_resp = client.put(
+        f"/api/admin/accounts/{acc_id}/models/veo-3.1-generate-001",
+        json={
+            "name": "Veo 3.1 别名",
+            "estimated_cost_usd": 0.45,
+            "capabilities": ["text2image"],  # should be ignored for official model!
+            "aspect_ratios": ["1:1"],        # should be ignored for official model!
+        },
+        headers=headers,
+    )
+    assert tamper_resp.status_code == 200
+    official_model = tamper_resp.get_json()["model"]
+    assert official_model["name"] == "Veo 3.1 别名"
+    assert official_model["estimated_cost_usd"] == 0.45
+    assert "text2video" in official_model["capabilities"]
+    assert "first_last_frame" in official_model["capabilities"]
+    assert "ref2video" in official_model["capabilities"]
+    assert "video_extend" in official_model["capabilities"]
+    assert "text2image" not in official_model["capabilities"]
+
+    # 2b. Custom model: editing capabilities & parameters MUST succeed and persist
+    edit_custom_resp = client.put(
+        f"/api/admin/accounts/{acc_id}/models/my-custom-v267",
+        json={
+            "name": "My Custom Edited",
+            "media_type": "video",
+            "capabilities": ["text2video", "first_last_frame", "video_extend"],
+            "aspect_ratios": ["16:9", "9:16"],
+            "durations": [6, 12],
+        },
+        headers=headers,
+    )
+    assert edit_custom_resp.status_code == 200
+    custom_model = edit_custom_resp.get_json()["model"]
+    assert custom_model["is_custom"] is True
+    assert custom_model["name"] == "My Custom Edited"
+    assert set(custom_model["capabilities"]) == {"text2video", "first_last_frame", "video_extend"}
+    assert custom_model["aspect_ratios"] == ["16:9", "9:16"]
+    assert custom_model["durations"] == [6, 12]
+
+    # 3. /api/models reports supported_capabilities including expanded capabilities
+    models_resp = client.get("/api/models", headers=headers)
+    assert models_resp.status_code == 200
+    mdata = models_resp.get_json()
+    sup = set(mdata.get("supported_capabilities") or [])
+    for expected_cap in ("text2video", "img2video", "first_last_frame", "ref2video", "video_edit", "video_extend", "text2image", "ref2image", "image_edit"):
+        assert expected_cap in sup, f"Missing expected capability {expected_cap} in {sup}"
