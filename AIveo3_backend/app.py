@@ -1,6 +1,7 @@
 """AIVeo3 Studio Backend — Multi-Provider AI Video/Image Platform, PWA Host & Admin Console."""
 
 import json
+import math
 import os
 import uuid
 from typing import Any, Dict
@@ -39,6 +40,22 @@ def create_app() -> Flask:
         except Exception:
             pass
 
+    @app.before_request
+    def _guest_write_guard():
+        if not request.path.startswith("/api/"):
+            return None
+        if request.method in ("GET", "HEAD", "OPTIONS"):
+            return None
+        if request.path in ("/api/auth/login", "/api/auth/logout", "/api/auth/guest"):
+            return None
+        token = auth.extract_token_from_request()
+        if not token:
+            return None
+        payload = auth.verify_access_token(token)
+        if payload and payload.get("role") == "guest":
+            return jsonify({"error": "访客体验模式仅支持浏览，请登录正式账号后操作", "code": "GUEST_READ_ONLY"}), 403
+        return None
+
     @app.after_request
     def _cors_and_cache_headers(resp):
         origin = request.headers.get("Origin")
@@ -48,7 +65,7 @@ def create_app() -> Flask:
             resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
             resp.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
         path = request.path
-        if path.startswith("/styles/") or path.startswith("/js/"):
+        if path.startswith("/styles/") or path.startswith("/js/") or path.startswith("/vendor/"):
             resp.headers.setdefault("Cache-Control", "public, max-age=3600, stale-while-revalidate=86400")
         elif path.startswith("/assets/icons/"):
             resp.headers.setdefault("Cache-Control", "public, max-age=2592000, immutable")
@@ -63,7 +80,7 @@ def create_app() -> Flask:
     # ------------------------------------------------------------------
     @app.route("/api/health", methods=["GET"])
     def health():
-        return jsonify({"status": "ok", "version": "2.3.0", "time": db.utc_now_iso()})
+        return jsonify({"status": "ok", "version": "2.6.0", "time": db.utc_now_iso()})
 
     @app.route("/", methods=["GET"])
     def serve_index():
@@ -117,6 +134,19 @@ def create_app() -> Flask:
         )
         return resp
 
+    @app.route("/api/auth/guest", methods=["POST"])
+    def guest_login():
+        token = auth.create_guest_token(expire_hours=24)
+        resp = make_response(jsonify({"token": token, "user": dict(auth.GUEST_USER)}))
+        resp.set_cookie(
+            "aiveo3_token",
+            token,
+            httponly=True,
+            samesite="Lax",
+            max_age=24 * 3600,
+        )
+        return resp
+
     @app.route("/api/auth/logout", methods=["POST"])
     def logout():
         resp = make_response(jsonify({"ok": True}))
@@ -127,7 +157,15 @@ def create_app() -> Flask:
     @auth.login_required
     def me():
         general = db.get_setting("general")
-        return jsonify({"user": g.current_user, "site_name": general.get("site_name", "AIVeo3 Studio")})
+        return jsonify(
+            {
+                "user": g.current_user,
+                "site_name": general.get("site_name", "AIVeo3 Studio"),
+                "general": {
+                    "video_decode_mode": general.get("video_decode_mode", "hardware"),
+                },
+            }
+        )
 
     # ------------------------------------------------------------------
     # Studio Capabilities, Presets, Capability-Filtered Models & Portfolio
@@ -165,7 +203,7 @@ def create_app() -> Flask:
                 ORDER BY m.created_at DESC
                 LIMIT ?
                 """,
-                (g.current_user["id"], limit),
+                (auth.get_effective_read_user_id(g.current_user), limit),
             ).fetchall()
 
         items = []
@@ -203,6 +241,7 @@ def create_app() -> Flask:
                         "storage_type": d["storage_type"],
                         "thumb_url": f"/api/media/{d['media_id']}/thumb" if d["thumb_path"] else None,
                         "file_url": f"/api/media/{d['media_id']}/file",
+                        "hls_url": f"/api/media/{d['media_id']}/hls/index.m3u8" if mtype == "video" else None,
                     },
                 }
             )
@@ -243,8 +282,69 @@ def create_app() -> Flask:
             mime_type=mime_type,
             ext=ext or None,
             session_id=session_id,
+            asset_source="attachment",
+            original_filename=file.filename,
         )
         return jsonify({"media": saved}), 201
+
+    @app.route("/api/media/library", methods=["GET"])
+    @auth.login_required
+    def list_user_media_library():
+        """List user's uploaded attachments and generated assets for @ mention picker."""
+        read_uid = auth.get_effective_read_user_id(g.current_user)
+        mtype = (request.args.get("media_type") or "").strip().lower()
+        asset_source = (request.args.get("asset_source") or "").strip().lower()
+        q = (request.args.get("q") or "").strip().lower()
+        limit = max(1, min(100, int(request.args.get("limit", 40))))
+
+        clauses = ["user_id = ?"]
+        params = [read_uid]
+        if mtype in ("image", "video", "audio"):
+            clauses.append("media_type = ?")
+            params.append(mtype)
+        if asset_source in ("attachment", "generated"):
+            clauses.append("asset_source = ?")
+            params.append(asset_source)
+        if q:
+            clauses.append("LOWER(filename) LIKE ?")
+            params.append(f"%{q}%")
+
+        where_sql = " AND ".join(clauses)
+        with db.db_session() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM media_assets WHERE {where_sql} ORDER BY created_at DESC LIMIT ?",
+                params + [limit],
+            ).fetchall()
+        items = [media_service.format_media_record(dict(r)) for r in rows]
+        return jsonify({"items": items, "total": len(items)})
+
+    @app.route("/api/media/<media_id>/hls/<path:filename>", methods=["GET"])
+    @auth.login_required
+    def get_media_hls(media_id: str, filename: str):
+        safe_name = os.path.basename(filename)
+        if not safe_name or safe_name != filename or ".." in filename:
+            return jsonify({"error": "无效的分段路径"}), 400
+        try:
+            hls_dir, _rec = media_service.ensure_hls_stream(media_id)
+        except FileNotFoundError:
+            return jsonify({"error": "视频资源不存在"}), 404
+        except Exception as exc:
+            return jsonify({"error": f"视频分段流准备失败: {exc}"}), 502
+
+        target = os.path.join(hls_dir, safe_name)
+        if not os.path.exists(target):
+            return jsonify({"error": "分段文件不存在"}), 404
+
+        if safe_name.endswith(".m3u8"):
+            mime = "application/vnd.apple.mpegurl"
+            cache_hdr = "public, max-age=3600"
+        else:
+            mime = "video/mp4"
+            cache_hdr = "public, max-age=31536000, immutable"
+
+        resp = send_file(target, mimetype=mime, conditional=True)
+        resp.headers["Cache-Control"] = cache_hdr
+        return resp
 
     @app.route("/api/media/<media_id>/thumb", methods=["GET"])
     @auth.login_required
@@ -280,7 +380,7 @@ def create_app() -> Flask:
     @app.route("/api/sessions", methods=["GET"])
     @auth.login_required
     def list_sessions():
-        items = [session_service.sanitize_session_for_ui(s) for s in session_service.list_sessions(g.current_user["id"])]
+        items = [session_service.sanitize_session_for_ui(s) for s in session_service.list_sessions(auth.get_effective_read_user_id(g.current_user))]
         return jsonify({"sessions": items})
 
     @app.route("/api/sessions", methods=["POST"])
@@ -297,7 +397,7 @@ def create_app() -> Flask:
     @app.route("/api/sessions/<session_id>", methods=["GET"])
     @auth.login_required
     def get_session_detail(session_id: str):
-        sess = session_service.get_session(session_id, g.current_user["id"])
+        sess = session_service.get_session(session_id, auth.get_effective_read_user_id(g.current_user))
         if not sess:
             return jsonify({"error": "会话不存在"}), 404
         messages = session_service.get_session_messages(session_id)
@@ -411,6 +511,37 @@ def create_app() -> Flask:
                     if mid:
                         lbl = "首帧参考图" if (mode == "img2video" and idx == 0) else "参考素材"
                         input_media_entries.append({"id": mid, "label": lbl})
+
+            # Merge @-mentioned media assets into references and inject explicit mapping context
+            mentioned_media = list(body.get("mentioned_media") or [])
+            if mentioned_media:
+                mention_notes = []
+                for idx_m, mm in enumerate(mentioned_media, start=1):
+                    mid = str(mm.get("id") or "").strip()
+                    tag = str(mm.get("tag") or f"@素材{idx_m}").strip()
+                    fname = str(mm.get("name") or "").strip()
+                    if mid:
+                        if mid not in ref_media_ids:
+                            ref_media_ids.append(mid)
+                        if not any(e.get("id") == mid for e in input_media_entries):
+                            input_media_entries.append({"id": mid, "label": tag})
+                        mention_notes.append(f"{tag} -> Reference Asset #{len(ref_media_ids)} ({fname or mid[:8]})")
+                if mention_notes:
+                    prompt = f"{prompt}\n[Referenced Assets Mapping: {'; '.join(mention_notes)}]"
+
+            # For template modes (tvc / ecommerce), inject explicit index-to-role mapping for models lacking native named slots
+            if mode in ("tvc", "ecommerce") and input_media_entries:
+                role_map = "; ".join(f"Reference Image #{i + 1}: {e['label']}" for i, e in enumerate(input_media_entries))
+                prompt = f"{prompt} [Reference Image Roles: {role_map}]"
+
+            # Dual-mode canvas inpaint: when using composite_inpaint (highlighted region merged onto source image)
+            if mode == "image_edit" and body.get("composite_inpaint") and not mask_media_id:
+                prompt = (
+                    "The attached image contains a semi-transparent blue/violet brush highlight marking the exact target region to modify. "
+                    "Edit ONLY the highlighted region according to the instruction below, seamlessly blend lighting and edges, "
+                    "remove the highlight overlay completely in the output, and keep all unhighlighted areas identical to the original image. "
+                    f"Edit instruction: {prompt}"
+                )
 
             # Preserve aspect_ratio & duration in structured metadata for waterfall display
             structured.setdefault("_aspect_ratio", aspect_ratio)
@@ -706,8 +837,11 @@ def create_app() -> Flask:
         user_id = (request.args.get("user_id") or "").strip()
         storage_type = (request.args.get("storage_type") or "").strip()
         media_type = (request.args.get("media_type") or "").strip()
+        asset_source = (request.args.get("asset_source") or "").strip()
         q = (request.args.get("q") or "").strip().lower()
-        limit = max(1, min(200, int(request.args.get("limit", 80))))
+        page = max(1, int(request.args.get("page", 1)))
+        page_size = max(1, min(100, int(request.args.get("page_size", request.args.get("limit", 15)))))
+        offset = (page - 1) * page_size
 
         clauses, params = [], []
         if user_id:
@@ -716,15 +850,24 @@ def create_app() -> Flask:
         if storage_type in ("local", "webdav"):
             clauses.append("ma.storage_type = ?")
             params.append(storage_type)
-        if media_type in ("image", "video", "audio"):
+        if media_type == "attachment":
+            clauses.append("ma.asset_source = 'attachment'")
+        elif media_type in ("image", "video", "audio"):
             clauses.append("ma.media_type = ?")
             params.append(media_type)
+        if asset_source in ("generated", "attachment"):
+            clauses.append("ma.asset_source = ?")
+            params.append(asset_source)
         if q:
             clauses.append("(LOWER(ma.filename) LIKE ? OR LOWER(u.username) LIKE ?)")
             params.extend([f"%{q}%", f"%{q}%"])
 
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         with db.db_session() as conn:
+            total = conn.execute(
+                f"SELECT COUNT(*) AS c FROM media_assets ma LEFT JOIN users u ON u.id = ma.user_id {where_sql}",
+                params,
+            ).fetchone()["c"]
             rows = conn.execute(
                 f"""
                 SELECT ma.*, u.username, u.display_name
@@ -732,14 +875,15 @@ def create_app() -> Flask:
                 LEFT JOIN users u ON u.id = ma.user_id
                 {where_sql}
                 ORDER BY ma.created_at DESC
-                LIMIT ?
+                LIMIT ? OFFSET ?
                 """,
-                params + [limit],
+                params + [page_size, offset],
             ).fetchall()
 
         items = []
         for r in rows:
             d = dict(r)
+            is_vid = d["media_type"] == "video"
             items.append(
                 {
                     "id": d["id"],
@@ -747,16 +891,27 @@ def create_app() -> Flask:
                     "username": d.get("username") or "unknown",
                     "display_name": d.get("display_name") or d.get("username") or "unknown",
                     "media_type": d["media_type"],
+                    "asset_source": d.get("asset_source") or "generated",
                     "filename": d["filename"],
                     "mime_type": d["mime_type"],
                     "size_bytes": d["size_bytes"],
                     "storage_type": d["storage_type"],
                     "thumb_url": f"/api/media/{d['id']}/thumb" if d.get("thumb_path") else None,
                     "file_url": f"/api/media/{d['id']}/file",
+                    "hls_url": f"/api/media/{d['id']}/hls/index.m3u8" if is_vid else None,
                     "created_at": d["created_at"],
                 }
             )
-        return jsonify({"items": items, "total": len(items)})
+        total_pages = max(1, math.ceil(total / page_size))
+        return jsonify(
+            {
+                "items": items,
+                "total": total,
+                "page": page,
+                "page_size": page_size,
+                "total_pages": total_pages,
+            }
+        )
 
     @app.route("/api/admin/media/<media_id>", methods=["DELETE"])
     @auth.admin_required
@@ -764,12 +919,7 @@ def create_app() -> Flask:
         rec = media_service.get_media_record(media_id)
         if not rec:
             return jsonify({"error": "媒体记录不存在"}), 404
-        for p in (rec.get("local_path"), rec.get("thumb_path")):
-            if p and os.path.exists(p):
-                try:
-                    os.remove(p)
-                except OSError:
-                    pass
+        media_service.delete_media_files(rec)
         with db.db_session() as conn:
             conn.execute("DELETE FROM media_assets WHERE id = ?", (media_id,))
         return jsonify({"ok": True})
@@ -828,6 +978,7 @@ def create_app() -> Flask:
                 "task_timeout_sec": max(60, int(body.get("task_timeout_sec", curr.get("task_timeout_sec", 600)))),
                 "thumbnail_max_width": max(160, min(1024, int(body.get("thumbnail_max_width", curr.get("thumbnail_max_width", 480))))),
                 "thumbnail_quality": max(40, min(95, int(body.get("thumbnail_quality", curr.get("thumbnail_quality", 76))))),
+                "video_decode_mode": body.get("video_decode_mode") if body.get("video_decode_mode") in ("hardware", "software") else curr.get("video_decode_mode", "hardware"),
             }
         )
         db.set_setting("general", curr)
@@ -913,7 +1064,7 @@ def create_app() -> Flask:
         return jsonify(
             telemetry.query_api_logs(
                 page=int(request.args.get("page", 1)),
-                limit=int(request.args.get("limit", 30)),
+                limit=int(request.args.get("page_size", request.args.get("limit", 15))),
                 provider=request.args.get("provider"),
                 model_id=request.args.get("model_id"),
                 status=request.args.get("status"),
