@@ -108,7 +108,7 @@ def infer_model_meta(
     display_name: Optional[str] = None,
     raw_api_meta: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Infer authoritative metadata for a model ID using official API metadata + curated multi-provider DB."""
+    """Infer authoritative metadata for a model ID using official API metadata + curated multi-provider DB + static variant specs."""
     mid = str(model_id or "").strip()
     meta = model_capabilities.resolve_model_capabilities(
         variant,
@@ -116,13 +116,29 @@ def infer_model_meta(
         display_name=display_name,
         raw_api_meta=raw_api_meta,
     )
-    # Merge cost/display name hint from static providers.json if exact match exists
+    # Merge static providers.json exact match metadata (never strip static capabilities like video_edit)
     for m in variant.get("models", []):
         if m.get("id") == mid:
             if not display_name and m.get("name"):
                 meta["name"] = m["name"]
             if m.get("estimated_cost_usd") is not None:
                 meta["estimated_cost_usd"] = float(m["estimated_cost_usd"])
+            if m.get("media_type") in ("video", "image", "text", "audio"):
+                meta["media_type"] = m["media_type"]
+            if isinstance(m.get("capabilities"), list) and m["capabilities"]:
+                merged_caps = list(meta.get("capabilities") or [])
+                for c in m["capabilities"]:
+                    nc = _normalize_capability_id(c)
+                    if nc and nc not in merged_caps:
+                        merged_caps.append(nc)
+                meta["capabilities"] = merged_caps
+                if "image_edit" in merged_caps and meta.get("mask_mode") == "none":
+                    meta["mask_mode"] = "composite_inpaint"
+                    meta["supports_canvas_edit"] = True
+            if isinstance(m.get("aspect_ratios"), list) and m["aspect_ratios"]:
+                meta["aspect_ratios"] = list(m["aspect_ratios"])
+            if isinstance(m.get("durations"), list) and m["durations"]:
+                meta["durations"] = list(m["durations"])
             break
     return meta
 
@@ -130,9 +146,8 @@ def infer_model_meta(
 def normalize_model_meta(variant: Dict[str, Any], item: Dict[str, Any]) -> Dict[str, Any]:
     """Ensure a model metadata dict has all required fields.
 
-    - Non-custom models: authoritative capabilities, media_type, protocol, mask_mode & parameter constraints
-      come from official API + curated knowledge base (prevents broken/misrouted tags).
-    - Custom models (`is_custom=True`): preserve admin-configured capabilities, media_type, mask_mode & brush toggle.
+    - Preserves admin-edited overrides whenever `is_custom=True` or `custom_override=True`.
+    - For untouched models, derives accurate capabilities & parameters from `infer_model_meta`.
     """
     mid = str(item.get("id") or "").strip()
     inferred = infer_model_meta(
@@ -142,10 +157,12 @@ def normalize_model_meta(variant: Dict[str, Any], item: Dict[str, Any]) -> Dict[
         raw_api_meta=item.get("_raw_api_meta"),
     )
     is_custom = bool(item.get("is_custom", False))
+    custom_override = bool(item.get("custom_override", False))
     merged = dict(inferred)
     merged["id"] = mid
     merged["name"] = str(item.get("name") or inferred["name"] or mid).strip()
     merged["is_custom"] = is_custom
+    merged["custom_override"] = custom_override
 
     if item.get("estimated_cost_usd") is not None:
         try:
@@ -153,8 +170,7 @@ def normalize_model_meta(variant: Dict[str, Any], item: Dict[str, Any]) -> Dict[
         except (TypeError, ValueError):
             pass
 
-    if is_custom:
-        # Custom manually added model: respect admin's saved capabilities, media_type & canvas edit flag
+    if is_custom or custom_override:
         raw_caps = item.get("capabilities")
         if isinstance(raw_caps, list):
             clean_caps = []
@@ -171,31 +187,60 @@ def normalize_model_meta(variant: Dict[str, Any], item: Dict[str, Any]) -> Dict[
                 merged["media_type"] = "video"
             elif any(c in ("text2image", "image_edit") for c in merged["capabilities"]):
                 merged["media_type"] = "image"
+            elif "text_chat" in merged["capabilities"]:
+                merged["media_type"] = "text"
 
-        # Keep protocol consistent with media_type for custom models
         vendor = str(variant.get("vendor") or "").lower()
         if merged["media_type"] == "video":
-            merged["protocol"] = (
-                "veo_predict" if vendor == "google"
-                else ("dashscope_video" if vendor == "aliyun" else "openai_video")
-            )
-            if not merged.get("aspect_ratios"):
+            if is_custom or merged.get("protocol") not in ("veo_predict", "dashscope_video", "openai_video", "openai_videos"):
+                merged["protocol"] = (
+                    "veo_predict" if vendor == "google"
+                    else ("dashscope_video" if vendor == "aliyun" else "openai_video")
+                )
+            if isinstance(item.get("aspect_ratios"), list) and item["aspect_ratios"]:
+                merged["aspect_ratios"] = [str(x).strip() for x in item["aspect_ratios"] if str(x).strip()]
+            elif not merged.get("aspect_ratios"):
                 merged["aspect_ratios"] = ["16:9", "9:16", "1:1"]
-            if not merged.get("durations"):
+            if isinstance(item.get("durations"), list) and item["durations"]:
+                clean_durs = []
+                for x in item["durations"]:
+                    try:
+                        v = int(x)
+                        if v > 0 and v not in clean_durs:
+                            clean_durs.append(v)
+                    except (TypeError, ValueError):
+                        pass
+                if clean_durs:
+                    merged["durations"] = clean_durs
+            elif not merged.get("durations"):
                 merged["durations"] = [5, 10]
             if not merged.get("attachment_slots"):
-                merged["attachment_slots"] = ["first_frame", "reference_image"]
+                merged["attachment_slots"] = ["first_frame", "last_frame", "reference_image", "source_video"]
                 merged["max_attachments"] = max(2, int(merged.get("max_attachments") or 2))
         elif merged["media_type"] == "image":
-            merged["protocol"] = (
-                "gemini_image" if vendor == "google"
-                else ("dashscope_image" if vendor == "aliyun" else "openai_image")
-            )
-            if not merged.get("aspect_ratios"):
+            if is_custom or merged.get("protocol") not in ("gemini_image", "imagen_predict", "dashscope_image", "dashscope_image_edit", "openai_image", "openai_images", "openai_chat_image"):
+                merged["protocol"] = (
+                    "gemini_image" if vendor == "google"
+                    else ("dashscope_image" if vendor == "aliyun" else "openai_image")
+                )
+            if isinstance(item.get("aspect_ratios"), list) and item["aspect_ratios"]:
+                merged["aspect_ratios"] = [str(x).strip() for x in item["aspect_ratios"] if str(x).strip()]
+            elif not merged.get("aspect_ratios"):
                 merged["aspect_ratios"] = ["1:1", "3:4", "4:3", "9:16", "16:9"]
+            merged["durations"] = []
+        elif merged["media_type"] == "text":
+            merged["protocol"] = (
+                "gemini_chat" if vendor == "google"
+                else ("dashscope_chat" if vendor == "aliyun" else "openai_chat")
+            )
+            merged["aspect_ratios"] = []
+            merged["durations"] = []
 
-        if "supports_canvas_edit" in item:
-            supports_brush = bool(item["supports_canvas_edit"])
+        if "supports_negative_prompt" in item:
+            merged["supports_negative_prompt"] = bool(item["supports_negative_prompt"])
+
+        if "supports_canvas_edit" in item or "supports_mask_edit" in item:
+            supports_brush = bool(item.get("supports_canvas_edit", item.get("supports_mask_edit")))
             merged["supports_canvas_edit"] = supports_brush
             if supports_brush:
                 merged["mask_mode"] = item.get("mask_mode") if item.get("mask_mode") in ("native_mask", "composite_inpaint") else "composite_inpaint"
@@ -205,7 +250,6 @@ def normalize_model_meta(variant: Dict[str, Any], item: Dict[str, Any]) -> Dict[
                 merged["mask_mode"] = "none"
         merged["recommended_media"] = merged["media_type"] in ("video", "image") and bool(merged["capabilities"])
     else:
-        # Non-custom model: preserve optional aspect_ratios/durations override only if non-empty list
         if isinstance(item.get("aspect_ratios"), list) and item["aspect_ratios"] and not merged["aspect_ratios"]:
             merged["aspect_ratios"] = list(item["aspect_ratios"])
         if isinstance(item.get("durations"), list) and item["durations"] and not merged["durations"]:
@@ -471,9 +515,32 @@ def filter_models_for_accounts(
                     "attachment_slots": model.get("attachment_slots", []),
                     "max_attachments": int(model.get("max_attachments", 0)),
                     "is_custom": bool(model.get("is_custom", False)),
+                    "custom_override": bool(model.get("custom_override", False)),
                     "estimated_cost_usd": model.get("estimated_cost_usd", 0.0),
                     "priority": acc.get("priority", 100),
                 }
             )
     results.sort(key=lambda x: (x["priority"], x["provider"], x["model_id"]))
     return results
+
+
+def select_priority_text_model(accounts: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Select the single highest-priority enabled text_chat model across all enabled accounts.
+
+    Text chat & media-context routing do not allow manual model selection in Studio;
+    routing is strictly determined by admin channel priority (smaller priority number wins).
+    """
+    candidates = filter_models_for_accounts(accounts, capability="text_chat")
+    if not candidates:
+        return None
+    # Prefer accounts explicitly marked as is_default among equal top priority, then lowest priority number
+    acc_map = {a["id"]: a for a in accounts}
+    candidates.sort(
+        key=lambda m: (
+            int(m.get("priority", 100)),
+            0 if (acc_map.get(m["account_id"], {}).get("extra_config") or {}).get("is_default") else 1,
+            m["account_id"],
+            m["model_id"],
+        )
+    )
+    return candidates[0]

@@ -24,6 +24,7 @@ from adapters.base import (
     read_file_as_data_uri,
 )
 import provider_registry
+from adapters.openai_adapter import OpenAIProviderAdapter
 
 
 ASPECT_TO_ARK_SIZE = {

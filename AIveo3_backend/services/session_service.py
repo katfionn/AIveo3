@@ -126,8 +126,9 @@ def get_session_messages(session_id: str) -> List[Dict[str, Any]]:
             """
             SELECT m.id, m.session_id, m.turn_index, m.role, m.mode, m.prompt,
                    m.display_prompt, m.input_media_ids_json,
-                   m.structured_payload_json, m.task_id, m.media_id, m.created_at,
+                   m.structured_payload_json, m.task_id, m.media_id, m.assistant_text, m.created_at,
                    t.status AS task_status, t.progress AS task_progress, t.error_message AS task_error,
+                   t.result_text AS task_result_text,
                    t.provider AS task_provider, t.model_id AS task_model_id, t.duration_ms AS task_duration_ms
             FROM session_messages m
             LEFT JOIN generation_tasks t ON m.task_id = t.id
@@ -149,6 +150,7 @@ def get_session_messages(session_id: str) -> List[Dict[str, Any]]:
         if not disp and item.get("mode") not in ("tvc", "ecommerce"):
             disp = item["compiled_prompt"]
         item["display_prompt"] = disp
+        item["assistant_text"] = (item.get("assistant_text") or item.get("task_result_text") or "").strip()
 
         # Resolve user-provided input attachments (images/videos)
         input_media_list: List[Dict[str, Any]] = []
@@ -263,6 +265,52 @@ def attach_media_to_task_message(task_id: str, media_id: str) -> None:
         conn.execute("UPDATE session_messages SET media_id = ? WHERE task_id = ?", (media_id, task_id))
 
 
+def attach_text_to_task_message(task_id: str, assistant_text: str) -> None:
+    with db.db_session() as conn:
+        conn.execute("UPDATE session_messages SET assistant_text = ? WHERE task_id = ?", (assistant_text, task_id))
+
+
+def build_chat_messages(session_id: str, current_prompt: str, recent_window: int = 10, exclude_latest: bool = False) -> List[Dict[str, str]]:
+    """Build multi-turn chat messages for text_chat using existing context_summary + unsummarized turns."""
+    cfg = get_context_summary_env_config()
+    messages: List[Dict[str, str]] = [
+        {
+            "role": "system",
+            "content": "你是 AIVeo3 Studio 内置的智能创作助手，擅长多轮对话、创意策划、分镜脚本与提示词润色。请用清晰、自然、简洁的中文回答用户问题。",
+        }
+    ]
+    if cfg["memory_enabled"]:
+        sess = get_session(session_id)
+        summary = ((sess or {}).get("context_summary") or "").strip()
+        if summary:
+            messages.append({"role": "system", "content": f"[历史会话上下文摘要]\n{summary}"})
+        with db.db_session() as conn:
+            rows = conn.execute(
+                """
+                SELECT turn_index, mode, prompt, display_prompt, assistant_text
+                FROM session_messages
+                WHERE session_id = ? AND role = 'user' AND summary_included = 0
+                ORDER BY turn_index DESC, created_at DESC LIMIT ?
+                """,
+                (session_id, recent_window + (1 if exclude_latest else 0)),
+            ).fetchall()
+        hist = list(reversed(rows))
+        if exclude_latest and hist:
+            hist = hist[:-1]
+        for r in hist:
+            u_txt = (r["display_prompt"] or r["prompt"] or "").strip()
+            if u_txt:
+                if r["mode"] == "text_chat":
+                    messages.append({"role": "user", "content": u_txt})
+                else:
+                    messages.append({"role": "user", "content": f"[{r['mode']} 创作请求] {u_txt[:260]}"})
+            a_txt = (r["assistant_text"] or "").strip()
+            if a_txt:
+                messages.append({"role": "assistant", "content": a_txt})
+    messages.append({"role": "user", "content": current_prompt})
+    return messages
+
+
 def build_context_prompt(session_id: str, current_prompt: str, recent_window: int = 4) -> str:
     """Silently inject session summary + recent unsummarized turns when CONTEXT_MEMORY_ENABLED is true."""
     cfg = get_context_summary_env_config()
@@ -318,7 +366,7 @@ def maybe_summarize_session(
     with db.db_session() as conn:
         unsummarized = conn.execute(
             """
-            SELECT id, turn_index, role, mode, prompt FROM session_messages
+            SELECT id, turn_index, role, mode, prompt, display_prompt, assistant_text FROM session_messages
             WHERE session_id = ? AND summary_included = 0 AND role = 'user'
             ORDER BY turn_index ASC
             """,
@@ -337,7 +385,15 @@ def maybe_summarize_session(
         return {"summarized": False, "reason": "no_unsummarized_turns"}
 
     existing_summary = (sess.get("context_summary") or "").strip()
-    transcript = "\n".join(f"Turn {r['turn_index']} [{r['mode']}]: {r['prompt']}" for r in unsummarized)
+    transcript_lines = []
+    for r in unsummarized:
+        u_txt = (r["display_prompt"] or r["prompt"] or "").strip()
+        line = f"Turn {r['turn_index']} [{r['mode']}] 用户: {u_txt[:260]}"
+        a_txt = (r["assistant_text"] or "").strip()
+        if a_txt:
+            line += f" | 助手: {a_txt[:240]}"
+        transcript_lines.append(line)
+    transcript = "\n".join(transcript_lines)
 
     if cfg["enabled"] and cfg["base_url"] and cfg["api_key"] and cfg["model"]:
         base_url = cfg["base_url"].rstrip("/")
@@ -415,9 +471,68 @@ def maybe_summarize_session(
             )
             return {"summarized": False, "reason": "summarizer_api_error", "error": str(exc)}
     else:
-        highlights = [f"[{r['mode']}] {r['prompt'][:70]}" for r in unsummarized[-5:]]
-        merged = (existing_summary + "\n" if existing_summary else "") + "近期轮次要点: " + "；".join(highlights)
-        new_summary = merged[-600:]
+        new_summary = ""
+        # Try using the highest-priority enabled text_chat model when env summarizer is not configured
+        try:
+            from adapters import create_adapter
+            from adapters.base import GenerationRequest
+            from services import context_router
+
+            picked = context_router.get_priority_text_model()
+            if picked:
+                acc, variant, model_meta = picked
+                adapter = create_adapter(variant, acc["credentials"])
+                user_content = (
+                    f"已有历史摘要:\n{existing_summary or '（无）'}\n\n"
+                    f"新增会话轮次 ({len(unsummarized)} 轮):\n{transcript}\n\n"
+                    "请合并生成最新上下文摘要（不超过 300 字），保留核心设定、用户偏好与已确认的结论。"
+                )
+                req = GenerationRequest(
+                    mode="text_chat",
+                    model_id=model_meta["id"],
+                    prompt=user_content,
+                    extra={
+                        "chat_messages": [
+                            {"role": "system", "content": cfg["system_prompt"]},
+                            {"role": "user", "content": user_content},
+                        ]
+                    },
+                )
+                t0 = time.time()
+                res = adapter.generate(req)
+                latency_ms = int((time.time() - t0) * 1000)
+                cand = (res.text_content or "").strip()
+                if cand:
+                    new_summary = cand[:600]
+                    telemetry.record_api_log(
+                        client_ip=client_ip,
+                        user_id=user_id,
+                        username=username,
+                        session_id=session_id,
+                        mode="session_summary",
+                        provider=variant["vendor"],
+                        variant_id=variant["id"],
+                        account_name=acc["name"],
+                        model_id=model_meta["id"],
+                        endpoint_url=res.endpoint_url,
+                        request_summary=f"Summarize {len(unsummarized)} turns via priority text model",
+                        response_summary=new_summary[:260],
+                        http_status=res.http_status,
+                        status="success",
+                        latency_ms=latency_ms,
+                        ttft_ms=latency_ms,
+                        prompt_tokens=res.prompt_tokens,
+                        completion_tokens=res.completion_tokens,
+                        total_tokens=res.total_tokens,
+                        estimated_cost_usd=float(model_meta.get("estimated_cost_usd", 0.0)),
+                    )
+        except Exception:
+            new_summary = ""
+
+        if not new_summary:
+            highlights = [f"[{r['mode']}] {(r['display_prompt'] or r['prompt'] or '')[:70]}" for r in unsummarized[-5:]]
+            merged = (existing_summary + "\n" if existing_summary else "") + "近期轮次要点: " + "；".join(highlights)
+            new_summary = merged[-600:]
 
     now = db.utc_now_iso()
     msg_ids = [r["id"] for r in unsummarized]

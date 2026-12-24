@@ -1,14 +1,14 @@
-"""Comprehensive multi-provider AI model capability & parameter knowledge base (v2.6.0).
+"""Comprehensive multi-provider AI model capability & parameter knowledge base (v2.7.0).
 
 Covers official model metadata plus curated capability profiles for:
-Google (Veo / Imagen / Gemini), OpenAI (Sora / GPT Image / DALL-E), Aliyun Bailian (Wanx / Qwen / HappyWan),
-ByteDance (Seedance / Seedream / Jimeng), Midjourney, MiniMax (Hailuo), Runway, Vidu,
-Black Forest Labs (FLUX), Meta (Muse / Movie Gen), Tencent Hunyuan, Kuaishou Kling,
+Google (Veo / Imagen / Gemini), OpenAI (Sora / GPT Image / DALL-E / GPT Chat), Aliyun Bailian (Wanx / Qwen / HappyWan),
+ByteDance (Seedance / Seedream / Doubao / Jimeng), Midjourney, MiniMax (Hailuo), Runway, Vidu,
+Black Forest Labs (FLUX), Meta (Muse / Movie Gen), Tencent Hunyuan, Kuaishou Kling, Luma,
 and multi-vendor relays (OpenRouter, Fireworks, OneAPI/NewAPI).
 """
 
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 
 CORE_CAPABILITIES = [
@@ -17,6 +17,7 @@ CORE_CAPABILITIES = [
     {"id": "video_edit", "label": "视频编辑", "en_label": "Video Edit / Extend", "media_type": "video"},
     {"id": "text2image", "label": "文生图", "en_label": "Text to Image", "media_type": "image"},
     {"id": "image_edit", "label": "图片编辑", "en_label": "Image Edit", "media_type": "image"},
+    {"id": "text_chat", "label": "文本对话", "en_label": "Text Chat", "media_type": "text"},
 ]
 
 CORE_CAPABILITY_IDS = {c["id"] for c in CORE_CAPABILITIES}
@@ -71,8 +72,16 @@ def _base_profile(
     }
 
 
+def _chat_protocol_for_vendor(vendor: str) -> str:
+    if vendor == "google":
+        return "gemini_chat"
+    if vendor == "aliyun":
+        return "dashscope_chat"
+    return "openai_chat"
+
+
 # ---------------------------------------------------------------------------
-# Pure Text / Audio / Embedding / Moderation exclusion patterns
+# Audio / Embedding / Moderation / Text-Chat classification patterns
 # ---------------------------------------------------------------------------
 _AUDIO_PATTERNS = (
     "whisper", "tts-", "tts_", "cosyvoice", "paraformer", "sensevoice",
@@ -80,28 +89,35 @@ _AUDIO_PATTERNS = (
     "bark", "suno", "udio", "eleven", "lyria",
 )
 
-_NON_MEDIA_TEXT_PATTERNS = (
+_EMBED_MOD_PATTERNS = (
     "embedding", "embed", "rerank", "moderation", "babbage", "davinci",
-    "text-search", "text-similarity", "code-", "codex", "aqa",
-    "claude-", "deepseek", "llama", "mistral", "mixtral", "gemma",
+    "text-search", "text-similarity", "aqa",
+)
+
+_TEXT_CHAT_PATTERNS = (
+    "claude", "deepseek", "llama", "mistral", "mixtral", "gemma",
     "qwq", "qwen-max", "qwen-plus", "qwen-turbo", "qwen-long", "qwen-coder",
-    "qwen2", "qwen3", "kimi", "moonshot", "glm-4", "ernie", "yi-",
-    "command-r", "sonar", "o1", "o3", "o4", "gpt-3.5", "gpt-4", "gpt-5",
-    "chatgpt", "doubao-pro", "doubao-lite", "doubao-1.5", "hunyuan-turbo",
-    "hunyuan-pro", "hunyuan-lite", "minimax-text", "abab",
+    "qwen-vl", "qwen2", "qwen3", "kimi", "moonshot", "glm-4", "glm-5",
+    "ernie", "yi-", "command-r", "sonar", "o1", "o3", "o4",
+    "gpt-3.5", "gpt-4", "gpt-5", "chatgpt",
+    "doubao-pro", "doubao-lite", "doubao-1.5", "doubao-seed-",
+    "hunyuan-turbo", "hunyuan-pro", "hunyuan-lite", "minimax-text", "abab",
+    "code-", "codex",
 )
 
 
 def _is_explicit_image_or_video_name(low: str) -> bool:
     media_hints = (
         "veo", "imagen", "nano-banana", "banana", "sora", "dall-e", "dalle",
-        "gpt-image", "image", "wan", "wanx", "happywan", "seedance", "seedream",
-        "jimeng", "midjourney", "mj-", "niji", "hailuo", "minimax-video", "video",
-        "gen-3", "gen-4", "gen3", "gen4", "runway", "vidu", "flux", "kontext",
-        "muse", "movie-gen", "hunyuan-dit", "hunyuan-video", "hunyuan-image",
-        "kling", "sdxl", "sd3", "stable-diffusion", "ideogram", "recraft",
-        "luma", "ray-2", "pika", "pixverse", "cogvideo", "z-image", "t2v", "i2v",
-        "t2i", "i2i", "inpaint", "edit",
+        "gpt-image", "chatgpt-image", "image", "wan", "wanx", "happywan",
+        "seedance", "seedream", "jimeng", "midjourney", "mj-", "niji",
+        "hailuo", "minimax-video", "video", "gen-3", "gen-4", "gen3", "gen4",
+        "runway", "vidu", "flux", "kontext", "muse", "movie-gen",
+        "hunyuan-dit", "hunyuan-video", "hunyuan-image", "kling", "sdxl",
+        "sd3", "stable-diffusion", "ideogram", "recraft", "luma", "ray-2",
+        "ray-flash", "photon", "pika", "pixverse", "cogvideo", "z-image",
+        "t2v", "i2v", "v2v", "kf2v", "r2v", "vace", "s2v", "t2i", "i2i",
+        "inpaint",
     )
     return any(h in low for h in media_hints)
 
@@ -109,13 +125,12 @@ def _is_explicit_image_or_video_name(low: str) -> bool:
 def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
     """Match a normalized lowercase model id against our curated multi-provider database."""
 
-    # 1. Google Veo (Video)
+    # 1. Google Veo (Video — all Veo 2/3/3.1 models support t2v, i2v & video_edit/extend)
     if "veo" in low:
         is_veo3 = "3.1" in low or "3.0" in low or "veo-3" in low
-        caps = ["text2video", "img2video", "video_edit"] if ("3.1" in low or "edit" in low) else ["text2video", "img2video"]
         return _base_profile(
             media_type="video",
-            capabilities=caps,
+            capabilities=["text2video", "img2video", "video_edit"],
             protocol="veo_predict" if vendor == "google" else "openai_video",
             aspect_ratios=["16:9", "9:16"],
             durations=[4, 6, 8] if is_veo3 else [5, 8],
@@ -198,7 +213,11 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
 
     # 6. Aliyun Bailian / Wanx / HappyWan / Qwen-Image / Z-Image
     if "happywan" in low or re.search(r"(^|[-_/])wan(\d|x|2\.|3\.|-)", low):
-        is_image_wan = any(k in low for k in ("t2i", "i2i", "image", "style", "sketch", "inpaint", "x-v1", "wanx2", "wanx-")) and not any(k in low for k in ("t2v", "i2v", "video", "kf2v"))
+        video_markers = ("t2v", "i2v", "v2v", "video", "kf2v", "vace", "r2v")
+        is_image_wan = (
+            any(k in low for k in ("t2i", "i2i", "image", "style", "sketch", "inpaint", "x-v1", "wanx2", "wanx-"))
+            and not any(k in low for k in video_markers)
+        )
         if is_image_wan:
             can_edit = any(k in low for k in ("edit", "i2i", "inpaint", "x-v1", "wan2.7-image", "wan2.6-image", "wan2.5-i2i"))
             return _base_profile(
@@ -213,22 +232,26 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
                 estimated_cost_usd=0.03,
             )
         # Video Wan / HappyWan
-        if "i2v" in low or "kf2v" in low:
-            caps = ["img2video", "text2video"] if "happywan" in low else ["img2video"]
+        if any(k in low for k in ("v2v", "vace", "r2v", "video-edit", "edit")):
+            caps = ["video_edit", "img2video", "text2video"]
+        elif "kf2v" in low:
+            caps = ["img2video", "video_edit"]
+        elif "i2v" in low:
+            caps = ["img2video", "text2video", "video_edit"] if "happywan" in low else ["img2video", "video_edit"]
         elif "t2v" in low:
             caps = ["text2video"]
         else:
-            caps = ["text2video", "img2video"]
+            caps = ["text2video", "img2video", "video_edit"]
         return _base_profile(
             media_type="video",
             capabilities=caps,
             protocol="dashscope_video" if vendor == "aliyun" else "openai_video",
             aspect_ratios=["16:9", "9:16", "1:1", "4:3", "3:4"],
-            durations=[5, 10],
+            durations=[5, 10, 15] if "2.7" in low else [5, 10],
             supports_negative_prompt=True,
-            attachment_slots=["first_frame", "last_frame", "reference_image"],
+            attachment_slots=["first_frame", "last_frame", "reference_image", "source_video"],
             max_attachments=3,
-            estimated_cost_usd=0.18,
+            estimated_cost_usd=0.18 if "v2v" in low else 0.14,
         )
 
     if "qwen-image" in low or "z-image" in low:
@@ -247,33 +270,40 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
 
     # 7. ByteDance Seedance (Video) & Seedream / Jimeng (Image)
     if "seedance" in low or "doubao-video" in low or ("jimeng" in low and "video" in low):
+        if "t2v" in low and "i2v" not in low:
+            caps = ["text2video"]
+        elif "i2v" in low and "t2v" not in low:
+            caps = ["img2video", "video_edit"]
+        else:
+            caps = ["text2video", "img2video", "video_edit"]
         return _base_profile(
             media_type="video",
-            capabilities=["text2video", "img2video"],
+            capabilities=caps,
             protocol="openai_video",
             aspect_ratios=["16:9", "9:16", "1:1", "4:3", "3:4"],
             durations=[5, 10],
             supports_negative_prompt=False,
-            attachment_slots=["first_frame", "last_frame", "reference_image"],
+            attachment_slots=["first_frame", "last_frame", "reference_image", "source_video"],
             max_attachments=4,
             estimated_cost_usd=0.18,
         )
     if "seedream" in low or "doubao-image" in low or "jimeng" in low:
+        is_t2i_only = "t2i" in low and "edit" not in low and "4-0" not in low and "4.0" not in low
         return _base_profile(
             media_type="image",
-            capabilities=["text2image", "image_edit"],
+            capabilities=["text2image"] if is_t2i_only else ["text2image", "image_edit"],
             protocol="openai_image",
             aspect_ratios=["1:1", "3:4", "4:3", "9:16", "16:9", "2:3", "3:2"],
             supports_negative_prompt=False,
-            mask_mode="composite_inpaint",
-            attachment_slots=["source_image", "reference_image"],
-            max_attachments=4,
+            mask_mode="none" if is_t2i_only else "composite_inpaint",
+            attachment_slots=[] if is_t2i_only else ["source_image", "reference_image"],
+            max_attachments=0 if is_t2i_only else 4,
             estimated_cost_usd=0.03,
         )
 
     # 8. Kuaishou Kling (Video / Image)
     if "kling" in low:
-        if "image" in low or "kolors" in low:
+        if low == "kling-v2" or "image" in low or "kolors" in low:
             return _base_profile(
                 media_type="image",
                 capabilities=["text2image", "image_edit"],
@@ -322,14 +352,22 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
         )
 
     # 10. MiniMax / Hailuo
-    if "hailuo" in low or "minimax-video" in low or low.startswith("video-01"):
+    if any(k in low for k in ("hailuo", "minimax-video", "t2v-01", "i2v-01", "s2v-01")) or low.startswith("video-01"):
+        if "t2v-01" in low:
+            caps = ["text2video"]
+        elif "i2v-01" in low:
+            caps = ["img2video"]
+        elif "s2v-01" in low:
+            caps = ["img2video", "video_edit"]
+        else:
+            caps = ["text2video", "img2video", "video_edit"]
         return _base_profile(
             media_type="video",
-            capabilities=["text2video", "img2video"],
+            capabilities=caps,
             protocol="openai_video",
             aspect_ratios=["16:9", "9:16", "1:1"],
             durations=[6, 10],
-            attachment_slots=["first_frame", "reference_image"],
+            attachment_slots=["first_frame", "reference_image", "source_video"],
             max_attachments=2,
             estimated_cost_usd=0.18,
         )
@@ -349,11 +387,11 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
     if "vidu" in low:
         return _base_profile(
             media_type="video",
-            capabilities=["text2video", "img2video"],
+            capabilities=["text2video", "img2video", "video_edit"],
             protocol="openai_video",
             aspect_ratios=["16:9", "9:16", "1:1"],
-            durations=[4, 8],
-            attachment_slots=["first_frame", "last_frame", "reference_image"],
+            durations=[4, 5, 8],
+            attachment_slots=["first_frame", "last_frame", "reference_image", "source_video"],
             max_attachments=3,
             estimated_cost_usd=0.16,
         )
@@ -393,7 +431,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
     if "movie-gen" in low or "moviegen" in low:
         return _base_profile(
             media_type="video",
-            capabilities=["text2video", "video_edit"],
+            capabilities=["text2video", "img2video", "video_edit"],
             protocol="openai_video",
             aspect_ratios=["16:9", "9:16", "1:1"],
             durations=[5, 10],
@@ -417,34 +455,49 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
     if "hunyuan-video" in low:
         return _base_profile(
             media_type="video",
-            capabilities=["text2video", "img2video"],
+            capabilities=["text2video", "img2video", "video_edit"],
             protocol="openai_video",
             aspect_ratios=["16:9", "9:16", "1:1"],
             durations=[5, 10],
             supports_negative_prompt=True,
-            attachment_slots=["first_frame"],
-            max_attachments=1,
+            attachment_slots=["first_frame", "source_video"],
+            max_attachments=2,
             estimated_cost_usd=0.16,
         )
     if "hunyuan-dit" in low or "hunyuan-image" in low:
+        can_edit = "3.0" in low or "edit" in low
         return _base_profile(
             media_type="image",
-            capabilities=["text2image"],
+            capabilities=["text2image", "image_edit"] if can_edit else ["text2image"],
             protocol="openai_image",
             aspect_ratios=["1:1", "3:4", "4:3", "9:16", "16:9"],
             supports_negative_prompt=True,
+            mask_mode="composite_inpaint" if can_edit else "none",
+            attachment_slots=["source_image"] if can_edit else [],
+            max_attachments=2 if can_edit else 0,
             estimated_cost_usd=0.03,
         )
 
-    # 16. Other popular media models (Luma, Pika, PixVerse, Ideogram, Recraft, SDXL/SD3)
-    if any(k in low for k in ("luma", "ray-2", "pika", "pixverse", "cogvideo")):
+    # 16. Other popular media models (Luma Ray/Photon, Pika, PixVerse, Ideogram, Recraft, SDXL/SD3)
+    if "photon" in low:
+        return _base_profile(
+            media_type="image",
+            capabilities=["text2image", "image_edit"],
+            protocol="openai_image",
+            aspect_ratios=["1:1", "16:9", "9:16", "4:3", "3:4"],
+            mask_mode="composite_inpaint",
+            attachment_slots=["source_image", "reference_image"],
+            max_attachments=2,
+            estimated_cost_usd=0.03,
+        )
+    if any(k in low for k in ("luma", "ray-2", "ray-flash", "pika", "pixverse", "cogvideo")):
         return _base_profile(
             media_type="video",
-            capabilities=["text2video", "img2video"],
+            capabilities=["text2video", "img2video", "video_edit"],
             protocol="openai_video",
             aspect_ratios=["16:9", "9:16", "1:1"],
-            durations=[5, 10],
-            attachment_slots=["first_frame", "last_frame"],
+            durations=[5, 9, 10] if "ray" in low else [5, 10],
+            attachment_slots=["first_frame", "last_frame", "source_video"],
             max_attachments=2,
             estimated_cost_usd=0.18,
         )
@@ -492,11 +545,11 @@ def resolve_model_capabilities(
             proto = "veo_predict" if vendor == "google" else ("dashscope_video" if vendor == "aliyun" else "openai_video")
             profile = _base_profile(
                 media_type="video",
-                capabilities=["text2video", "img2video"],
+                capabilities=["text2video", "img2video", "video_edit"],
                 protocol=proto,
                 aspect_ratios=["16:9", "9:16"],
                 durations=[5, 8],
-                attachment_slots=["first_frame", "reference_image"],
+                attachment_slots=["first_frame", "reference_image", "source_video"],
                 max_attachments=2,
                 estimated_cost_usd=0.20,
             )
@@ -520,54 +573,78 @@ def resolve_model_capabilities(
                 estimated_cost_usd=0.01,
                 recommended_media=False,
             )
-        elif any(p in low for p in _NON_MEDIA_TEXT_PATTERNS) and not _is_explicit_image_or_video_name(low):
+        elif any(p in low for p in _EMBED_MOD_PATTERNS) and not _is_explicit_image_or_video_name(low):
             profile = _base_profile(
                 media_type="text",
                 capabilities=[],
-                protocol="text_only",
-                estimated_cost_usd=0.01,
+                protocol="non_chat",
+                estimated_cost_usd=0.001,
                 recommended_media=False,
             )
-        elif "gemini" in low and not _is_explicit_image_or_video_name(low):
-            # Plain Gemini text/chat models (e.g. gemini-2.5-pro, gemini-2.5-flash) are text models, NOT image/video
-            profile = _base_profile(
-                media_type="text",
-                capabilities=[],
-                protocol="text_only",
-                estimated_cost_usd=0.01,
-                recommended_media=False,
-            )
-        elif any(k in low for k in ("video", "t2v", "i2v")):
+        elif any(k in low for k in ("video", "t2v", "i2v", "v2v", "vace", "r2v", "kf2v")):
             proto = "veo_predict" if vendor == "google" else ("dashscope_video" if vendor == "aliyun" else "openai_video")
+            if any(k in low for k in ("v2v", "vace", "r2v", "edit")):
+                caps = ["video_edit", "img2video", "text2video"]
+            elif "t2v" in low and "i2v" not in low:
+                caps = ["text2video"]
+            elif "i2v" in low and "t2v" not in low:
+                caps = ["img2video", "video_edit"]
+            else:
+                caps = ["text2video", "img2video", "video_edit"]
             profile = _base_profile(
                 media_type="video",
-                capabilities=["text2video", "img2video"],
+                capabilities=caps,
                 protocol=proto,
                 aspect_ratios=["16:9", "9:16"],
                 durations=[5, 10],
-                attachment_slots=["first_frame", "reference_image"],
+                attachment_slots=["first_frame", "reference_image", "source_video"],
                 max_attachments=2,
                 estimated_cost_usd=0.20,
             )
         elif any(k in low for k in ("image", "t2i", "i2i", "paint", "draw", "photo")):
             proto = "gemini_image" if (vendor == "google" and "generateContent" in methods) else ("dashscope_image" if vendor == "aliyun" else "openai_image")
+            can_edit = "edit" in low or "i2i" in low or "inpaint" in low
             profile = _base_profile(
                 media_type="image",
-                capabilities=["text2image", "image_edit"] if ("edit" in low or "i2i" in low) else ["text2image"],
+                capabilities=["text2image", "image_edit"] if can_edit else ["text2image"],
                 protocol=proto,
                 aspect_ratios=["1:1", "3:4", "4:3", "9:16", "16:9"],
-                mask_mode="composite_inpaint" if ("edit" in low or "i2i" in low) else "none",
-                attachment_slots=["source_image"] if ("edit" in low or "i2i" in low) else [],
-                max_attachments=2 if ("edit" in low or "i2i" in low) else 0,
+                mask_mode="composite_inpaint" if can_edit else "none",
+                attachment_slots=["source_image"] if can_edit else [],
+                max_attachments=2 if can_edit else 0,
                 estimated_cost_usd=0.04,
             )
-        else:
-            # Unknown model — default to text so non-media LLM models aren't falsely exposed in Studio
+        elif any(p in low for p in _TEXT_CHAT_PATTERNS) and not _is_explicit_image_or_video_name(low):
             profile = _base_profile(
                 media_type="text",
-                capabilities=[],
-                protocol="text_only",
-                estimated_cost_usd=0.01,
+                capabilities=["text_chat"],
+                protocol=_chat_protocol_for_vendor(vendor),
+                estimated_cost_usd=0.005,
+                recommended_media=False,
+            )
+        elif "gemini" in low and not _is_explicit_image_or_video_name(low):
+            profile = _base_profile(
+                media_type="text",
+                capabilities=["text_chat"],
+                protocol=_chat_protocol_for_vendor(vendor),
+                estimated_cost_usd=0.005,
+                recommended_media=False,
+            )
+        elif "generateContent" in methods or "text" in out_mods:
+            profile = _base_profile(
+                media_type="text",
+                capabilities=["text_chat"],
+                protocol=_chat_protocol_for_vendor(vendor),
+                estimated_cost_usd=0.005,
+                recommended_media=False,
+            )
+        else:
+            # Unknown model — default to text_chat so general LLMs remain usable for chat if enabled
+            profile = _base_profile(
+                media_type="text",
+                capabilities=["text_chat"],
+                protocol=_chat_protocol_for_vendor(vendor),
+                estimated_cost_usd=0.005,
                 recommended_media=False,
             )
 
