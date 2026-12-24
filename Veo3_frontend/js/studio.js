@@ -10,6 +10,7 @@
   const CAP_GROUPS = {
     video: ["text2video", "img2video", "video_edit"],
     image: ["text2image", "image_edit"],
+    chat: ["text_chat"],
   };
 
   const MODE_HINTS = {
@@ -20,6 +21,7 @@
     image_edit: "原图修改、风格重构与局部重绘",
     tvc: "视频创作模板",
     ecommerce: "图片创作模板",
+    text_chat: "多轮文本对话与创意策划（由后台优先级自动路由）",
   };
 
   const MODE_LABELS = {
@@ -30,6 +32,7 @@
     image_edit: "图片编辑",
     tvc: "视频模板",
     ecommerce: "图片模板",
+    text_chat: "文本对话",
   };
 
   const STRUCTURED_FIELD_LABELS = {
@@ -425,7 +428,7 @@
   }
 
   function prewarmModelsCache() {
-    const allModes = ["text2video", "img2video", "video_edit", "text2image", "image_edit", "tvc", "ecommerce"];
+    const allModes = ["text2video", "img2video", "video_edit", "text2image", "image_edit", "tvc", "ecommerce", "text_chat"];
     const run = () => {
       allModes.forEach((cap, idx) => {
         if (cap === state.mode) return;
@@ -727,6 +730,10 @@
     if (modBtn) {
       modBtn.onclick = (e) => {
         e.stopPropagation();
+        if (state.mode === "text_chat") {
+          toast("文本模型由后台路由优先级自动调度，不支持手动切换");
+          return;
+        }
         const pop = document.getElementById("composer-model-popover");
         const bd = document.getElementById("composer-model-backdrop");
         const isOpen = pop && !pop.classList.contains("hidden");
@@ -1581,21 +1588,47 @@
     document.querySelectorAll("#cap-group-tabs .domain-rail-btn").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.group === state.group);
     });
+    const isChat = state.mode === "text_chat";
     const meta = getModeBadgeMeta(state.mode);
     const subIco = document.getElementById("composer-submode-icon");
     const subLbl = document.getElementById("composer-submode-label");
     if (subIco) subIco.innerHTML = meta.icon;
     if (subLbl) subLbl.textContent = MODE_LABELS[state.mode] || state.mode;
+    ["composer-template-btn", "composer-palette-btn", "composer-settings-btn"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.classList.toggle("hidden", isChat);
+    });
+    const submitBtn = document.getElementById("studio-submit-btn");
+    if (submitBtn && !submitBtn.disabled) {
+      submitBtn.innerHTML = `${ico("sparkles", "ui-ico-sm")}<span>${isChat ? "发送对话" : "开始生成"}</span>`;
+    }
   }
 
   function updateModelTriggerLabel(loading = false) {
     const lbl = document.getElementById("composer-model-label");
+    const modBtn = document.getElementById("composer-model-btn");
     if (!lbl) return;
+    const isChat = state.mode === "text_chat";
+    if (modBtn) {
+      modBtn.classList.toggle("is-auto-routed", isChat);
+      const chev = modBtn.querySelector(".ctl-chevron");
+      if (chev) chev.style.display = isChat ? "none" : "";
+    }
     if (loading) {
       lbl.textContent = "加载模型...";
       return;
     }
     const cur = getSelectedModelObject();
+    if (isChat) {
+      if (cur) {
+        lbl.textContent = `自动路由 · ${cur.model_name || cur.model_id}`;
+        lbl.title = `按后台渠道优先级自动调用：${cur.model_name} · ${cur.account_name}（不可手动切换）`;
+      } else {
+        lbl.textContent = "未配置文本模型";
+        lbl.title = "请在管理后台「模型管理」启用文本对话模型";
+      }
+      return;
+    }
     if (cur) {
       lbl.textContent = cur.model_name || cur.model_id;
       lbl.title = `${cur.model_name} · ${cur.account_name}`;
@@ -1903,37 +1936,13 @@
         renderMediaSlotChip("product_image_id", "主体图片", true, "image/*") +
         renderMediaSlotChip("model_image_id", "模特参考", false, "image/*") +
         renderMediaSlotChip("composition_ref_id", "构图参考", false, "image/*");
+    } else if (m === "text_chat") {
+      strip.innerHTML = `<span class="composer-strip-tip muted-text">文本上下文由后台优先文本模型维护与压缩 · Enter 发送 · Shift+Enter 换行</span>`;
     } else {
-      strip.innerHTML = `<span class="composer-strip-tip muted-text">输入 @ 引用历史素材 · Enter 发送 · Shift+Enter 换行</span>`;
+      strip.innerHTML = `<span class="composer-strip-tip muted-text">输入 @ 引用历史素材（发送时自动携带素材 ID） · Enter 发送 · Shift+Enter 换行</span>`;
     }
 
-    // Append numbered @ mention thumbnail chips (image_b339ba.png spec)
-    if (state.mentionedMedia.length) {
-      const mentionChipsHtml = state.mentionedMedia
-        .map((mm, idx) => {
-          const thumb = mm.thumb_url || mm.file_url;
-          return `
-            <div class="mention-thumb-chip" title="${esc(mm.refTag)} · ${esc(mm.filename || "")}">
-              <span class="mention-chip-idx">${idx + 1}</span>
-              ${thumb ? `<img src="${mediaUrlWithAuth(thumb)}" alt="${esc(mm.refTag)}" />` : ""}
-              <span class="mention-chip-tag">${esc(mm.refTag)}</span>
-              <button type="button" class="mention-chip-remove" data-rm-mention="${esc(mm.id)}" aria-label="移除引用">${ico("close", "ui-ico-xs")}</button>
-            </div>
-          `;
-        })
-        .join("");
-      const tipEl = strip.querySelector(".composer-strip-tip");
-      if (tipEl) tipEl.remove();
-      strip.insertAdjacentHTML("beforeend", mentionChipsHtml);
-      strip.querySelectorAll("[data-rm-mention]").forEach((btn) => {
-        btn.onclick = (e) => {
-          e.stopPropagation();
-          const rmId = btn.dataset.rmMention;
-          state.mentionedMedia = state.mentionedMedia.filter((x) => x.id !== rmId);
-          renderMediaStripForMode();
-        };
-      });
-    }
+    // Note: @-mentioned assets are kept in state.mentionedMedia and sent directly in payload without duplicating thumbnails in the reference strip.
 
     bindUploadInputs();
     if (m === "image_edit" || m === "video_edit") updateBrushSupportBanner();
@@ -2019,14 +2028,16 @@
     const placeholders = {
       text2video: "描述画面主体、光影氛围、镜头运动与叙事节奏...",
       img2video: "上传首帧图后，描述镜头推进、主体动作与光影变化...",
-      video_edit: "输入视频编辑或续写指令...",
+      video_edit: "输入视频编辑或续写指令（留空则自动识别修改意图）...",
       text2image: "描述你想生成的画面构图、光影质感与细节...",
-      image_edit: "输入图片编辑指令...",
+      image_edit: "输入图片编辑指令（留空则自动识别修改意图）...",
+      text_chat: "输入你想讨论的问题、分镜构思或提示词润色需求...",
     };
+    const isPromptOptional = m === "image_edit" || m === "video_edit";
 
     container.innerHTML = `
       <div class="composer-prompt-wrap">
-        <textarea name="prompt" class="composer-main-textarea" placeholder="${esc(placeholders[m] || placeholders.text2video)}" required></textarea>
+        <textarea name="prompt" class="composer-main-textarea" placeholder="${esc(placeholders[m] || placeholders.text2video)}"${isPromptOptional ? "" : " required"}></textarea>
       </div>
     `;
     renderMediaStripForMode();
@@ -2042,14 +2053,26 @@
   async function handleGenerateSubmit(e) {
     e.preventDefault();
     if (!requireNonGuest("发起 AI 创作生成")) return;
-    const selVal = document.getElementById("model-select").value;
-    if (!selVal || !selVal.includes("::")) {
-      toast("请先选择可用模型", true);
-      return;
+    let account_id = "";
+    let model_id = "";
+    if (state.mode === "text_chat") {
+      if (!state.models.length) {
+        toast("后台尚未配置并启用可用的文本对话模型", true);
+        return;
+      }
+      // Backend strictly routes by channel priority
+      account_id = "";
+      model_id = "";
+    } else {
+      const selVal = document.getElementById("model-select").value;
+      if (!selVal || !selVal.includes("::")) {
+        toast("请先选择可用模型", true);
+        return;
+      }
+      [account_id, model_id] = selVal.split("::");
     }
-    const [account_id, model_id] = selVal.split("::");
     const fd = new FormData(e.target);
-    const paletteDirective = buildPaletteDirective();
+    const paletteDirective = state.mode === "text_chat" ? "" : buildPaletteDirective();
     const rawPrompt = (fd.get("prompt") || "").toString();
 
     const payload = {
@@ -2124,14 +2147,37 @@
       payload.reference_media_ids.push(state.uploadedAssets.first_frame.id);
     }
 
+    // Merge all multi-reference images uploaded via studio-v262.js
+    const v262Refs =
+      window.AIVeo3V262 && typeof window.AIVeo3V262.getExtraRefs === "function"
+        ? window.AIVeo3V262.getExtraRefs()
+        : [];
+    if (v262Refs.length) {
+      if (state.mode === "image_edit" && !payload.source_media_id) {
+        payload.source_media_id = v262Refs[0].id;
+        v262Refs.slice(1).forEach((m) => {
+          if (m && m.id && m.id !== payload.source_media_id && !payload.reference_media_ids.includes(m.id)) {
+            payload.reference_media_ids.push(m.id);
+          }
+        });
+      } else {
+        v262Refs.forEach((m) => {
+          if (m && m.id && m.id !== payload.source_media_id && !payload.reference_media_ids.includes(m.id)) {
+            payload.reference_media_ids.push(m.id);
+          }
+        });
+      }
+    }
+
     if (state.mentionedMedia.length) {
       payload.mentioned_media = state.mentionedMedia.map((m, idx) => ({
         media_id: m.id,
         ref_tag: m.refTag,
+        name: m.filename || "",
         index: idx + 1,
       }));
       state.mentionedMedia.forEach((m) => {
-        if (!payload.reference_media_ids.includes(m.id)) {
+        if (m && m.id && m.id !== payload.source_media_id && !payload.reference_media_ids.includes(m.id)) {
           payload.reference_media_ids.push(m.id);
         }
       });
@@ -2155,6 +2201,9 @@
       state.compositeInpaintActive = false;
       delete state.uploadedAssets.composite_source_media_id;
       delete state.uploadedAssets.mask_media_id;
+      if (window.AIVeo3V262 && typeof window.AIVeo3V262.clearExtraRefs === "function") {
+        window.AIVeo3V262.clearExtraRefs();
+      }
       renderMediaStripForMode();
       if (state.mode !== "tvc" && state.mode !== "ecommerce") {
         collapseComposer();
@@ -2167,7 +2216,7 @@
       toast(err.message, true);
     } finally {
       btn.disabled = state.models.length === 0;
-      btn.innerHTML = `${ico("sparkles", "ui-ico-sm")}<span>开始生成</span>`;
+      btn.innerHTML = `${ico("sparkles", "ui-ico-sm")}<span>${state.mode === "text_chat" ? "发送对话" : "开始生成"}</span>`;
     }
   }
 
@@ -2236,6 +2285,7 @@
   }
 
   function getModeBadgeMeta(mode) {
+    if (mode === "text_chat") return { icon: ico("sparkles"), cls: "mode-chat" };
     if (mode === "ecommerce" || mode === "tvc") return { icon: ico("template"), cls: "mode-commercial" };
     if (mode === "text2image" || mode === "image_edit") return { icon: ico("image"), cls: "mode-image" };
     return { icon: ico("video"), cls: "mode-video" };
@@ -2632,6 +2682,19 @@
             <button class="btn-ghost btn-xs copy-btn copy-icon-only-btn" type="button" style="margin-left:auto;" title="复制实际发送给模型的完整提示词" aria-label="复制提示词">${ico("copy", "ui-ico-sm")}</button>
           </div>
         `;
+      } else if (msg.mode === "text_chat" || msg.assistant_text) {
+        if (st === "succeeded" && msg.assistant_text) {
+          aiBodyHtml = `
+            <div class="ai-text-reply" style="white-space:pre-wrap;line-height:1.72;font-size:14px;color:var(--text-primary);padding:10px 4px 12px;word-break:break-word;">${esc(msg.assistant_text)}</div>
+            <div class="asset-actions">
+              <button class="btn-ghost btn-xs copy-reply-btn" type="button" style="margin-left:auto;" title="复制回复内容">${ico("copy", "ui-ico-xs")}<span>复制回复</span></button>
+            </div>
+          `;
+        } else {
+          aiBodyHtml = `
+            <div class="ai-text-reply muted-text" style="padding:12px 4px;font-size:13px;">正在思考回复中 (${msg.task_progress || 20}%)...</div>
+          `;
+        }
       } else {
         aiBodyHtml = `
           <div class="ai-media-frame-wrap">
@@ -2707,17 +2770,29 @@
           };
         });
       }
+      const crb = turn.querySelector(".copy-reply-btn");
+      if (crb && msg.assistant_text) {
+        crb.onclick = () => {
+          navigator.clipboard.writeText(msg.assistant_text);
+          toast("已复制回复内容");
+        };
+      }
       const rb = turn.querySelector(".retry-btn");
       if (rb) {
         rb.onclick = () => {
-          const selVal = document.getElementById("model-select").value;
-          if (!selVal || !selVal.includes("::")) {
-            toast("请先在底部选择可用模型后重试", true);
-            return;
+          const retryMode = msg.mode || state.mode;
+          let account_id = "";
+          let model_id = "";
+          if (retryMode !== "text_chat") {
+            const selVal = document.getElementById("model-select").value;
+            if (!selVal || !selVal.includes("::")) {
+              toast("请先在底部选择可用模型后重试", true);
+              return;
+            }
+            [account_id, model_id] = selVal.split("::");
           }
-          const [account_id, model_id] = selVal.split("::");
           submitPayload({
-            mode: msg.mode || state.mode,
+            mode: retryMode,
             account_id,
             model_id,
             session_id: state.activeSessionId,
