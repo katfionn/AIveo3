@@ -27,10 +27,14 @@
   const CAP_LABELS = {
     text2video: "文生视频",
     img2video: "图生视频",
+    first_last_frame: "首尾帧生视频",
+    ref2video: "参考生视频",
     video_edit: "视频编辑",
+    video_extend: "视频续写",
     text2image: "文生图",
+    ref2image: "参考生图",
     image_edit: "图片编辑",
-    text_chat: "文本对话",
+    text_chat: "上下文文本模型",
   };
   const ALL_CAPS = Object.keys(CAP_LABELS);
   const MEDIA_TYPE_LABELS = {
@@ -585,14 +589,16 @@
     const flatModels = [];
     sortedAccounts.forEach((acc) => {
       const enabledSet = new Set(acc.enabled_models || []);
+      if (!enabledSet.size) return;
       const seen = new Set();
       (acc.models_catalog || []).forEach((m) => {
         if (!m || !m.id || seen.has(m.id)) return;
+        if (!enabledSet.has(m.id)) return; // 仅显示在模型渠道中已启用的模型
         seen.add(m.id);
         flatModels.push({
           account: acc,
           model: m,
-          enabled: enabledSet.has(m.id),
+          enabled: true,
         });
       });
       (acc.enabled_models || []).forEach((mid) => {
@@ -600,7 +606,7 @@
         seen.add(mid);
         flatModels.push({
           account: acc,
-          model: { id: mid, name: mid, media_type: "", capabilities: [], aspect_ratios: [], durations: [], estimated_cost_usd: 0 },
+          model: { id: mid, name: mid, media_type: "", capabilities: [], aspect_ratios: [], durations: [], estimated_cost_usd: 0, is_custom: true },
           enabled: true,
         });
       });
@@ -610,8 +616,8 @@
       <div class="glass-card" style="padding:20px;">
         <div class="panel-header" style="margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
           <div>
-            <h2>模型管理</h2>
-            <p class="muted-text">统一查看并启停各渠道下的全部模型，支持直接微调单模型能力标签、画幅、时长、画布编辑与成本参数。</p>
+            <h2>模型管理 (${flatModels.length})</h2>
+            <p class="muted-text">仅显示各模型渠道中已启用的模型；自定义模型支持完整参数编辑，官方同步模型能力标签与核心参数只读。</p>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
             <select id="mm-filter-account" class="glass-select" style="width:150px;">
@@ -622,11 +628,7 @@
               <option value="">全部能力</option>
               ${ALL_CAPS.map((c) => `<option value="${c}" ${state.modelFilters.cap === c ? "selected" : ""}>${esc(CAP_LABELS[c])}</option>`).join("")}
             </select>
-            <select id="mm-filter-status" class="glass-select" style="width:112px;">
-              <option value="">全部状态</option>
-              <option value="enabled" ${state.modelFilters.status === "enabled" ? "selected" : ""}>已启用</option>
-              <option value="disabled" ${state.modelFilters.status === "disabled" ? "selected" : ""}>已停用</option>
-            </select>
+
             <input id="mm-filter-q" class="glass-input" style="width:200px;" value="${esc(state.modelFilters.q)}" placeholder="搜索模型 ID / 别名..." />
           </div>
         </div>
@@ -706,8 +708,8 @@
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <strong class="mono-num" style="font-size:12.5px;">${esc(model.id)}</strong>
               <span class="pill-badge" style="font-size:10px;">${esc(mTypeLabel)}</span>
-              ${isDefaultText ? `<span class="pill-badge pill-success" style="font-size:10px;">当前优先文本模型</span>` : ""}
-              ${model.custom_override ? `<span class="pill-badge pill-warn" style="font-size:10px;">已自定义</span>` : ""}
+              ${isDefaultText ? `<span class="pill-badge pill-success" style="font-size:10px;">当前优先上下文模型</span>` : ""}
+              ${model.is_custom ? `<span class="pill-badge pill-warn" style="font-size:10px;">自定义模型</span>` : `<span class="pill-badge" style="font-size:10px;opacity:.85;">官方同步</span>`}
             </div>
             ${model.name && model.name !== model.id ? `<div class="muted-text" style="font-size:11.5px;margin-top:2px;">${esc(model.name)}</div>` : ""}
           </td>
@@ -722,7 +724,7 @@
           </td>
           <td style="display:flex;gap:6px;flex-wrap:wrap;">
             <button type="button" class="btn-ghost btn-xs mm-toggle-btn">${enabled ? "禁用" : "启用"}</button>
-            <button type="button" class="btn-primary btn-xs mm-edit-btn">编辑参数</button>
+            <button type="button" class="btn-primary btn-xs mm-edit-btn">${model.is_custom ? "编辑参数" : "查看 / 备注"}</button>
           </td>
         `;
 
@@ -760,10 +762,7 @@
       state.modelFilters.cap = e.target.value;
       renderRows();
     };
-    document.getElementById("mm-filter-status").onchange = (e) => {
-      state.modelFilters.status = e.target.value;
-      renderRows();
-    };
+
     document.getElementById("mm-filter-q").oninput = (e) => {
       state.modelFilters.q = e.target.value;
       renderRows();
@@ -887,10 +886,12 @@
   }
 
   function openModelEditModal(account, model, enabled) {
+    const isCustom = Boolean(model.is_custom);
     state.modelEditDraft = {
       accountId: account.id,
       accountName: account.name,
       modelId: model.id,
+      is_custom: isCustom,
       name: model.name || model.id,
       media_type: model.media_type || "video",
       capabilities: Array.isArray(model.capabilities) ? [...model.capabilities] : [],
@@ -903,20 +904,26 @@
     };
 
     const d = state.modelEditDraft;
-    document.getElementById("me-modal-title").textContent = `编辑模型参数 · ${d.modelId}`;
-    document.getElementById("me-modal-sub").textContent = `所属渠道：${d.accountName} · 修改后将保留为自定义配置，不会被自动推断覆盖`;
+    const roAttr = isCustom ? "" : "disabled";
+    document.getElementById("me-modal-title").textContent = isCustom
+      ? `编辑自定义模型参数 · ${d.modelId}`
+      : `模型详情与备注 · ${d.modelId}`;
+    document.getElementById("me-modal-sub").textContent = isCustom
+      ? `所属渠道：${d.accountName} · 自定义模型，可自由编辑所有能力与参数`
+      : `所属渠道：${d.accountName} · 官方同步模型，能力与核心参数由官方接口同步（只读），仅可修改别名、成本与启停`;
 
     const body = document.getElementById("me-modal-body");
     body.innerHTML = `
       <div class="form-stack">
+        ${!isCustom ? `<div class="policy-banner"><strong>官方同步模型保护：</strong>该模型来自官方渠道同步，其能力标签、媒体类型、画幅与时长参数为只读状态，防止误改导致接口不兼容。</div>` : ""}
         <div class="form-grid-2">
           <div class="field-group">
             <label>显示别名</label>
             <input id="me-name" class="glass-input" value="${esc(d.name)}" />
           </div>
           <div class="field-group">
-            <label>媒体类型</label>
-            <select id="me-media-type" class="glass-select">
+            <label>媒体类型${!isCustom ? "（官方只读）" : ""}</label>
+            <select id="me-media-type" class="glass-select" ${roAttr}>
               <option value="video" ${d.media_type === "video" ? "selected" : ""}>视频 (video)</option>
               <option value="image" ${d.media_type === "image" ? "selected" : ""}>图片 (image)</option>
               <option value="text" ${d.media_type === "text" ? "selected" : ""}>文本 (text)</option>
@@ -926,23 +933,28 @@
         </div>
 
         <div class="field-group">
-          <label>支持能力（点击切换）</label>
+          <label>支持能力${isCustom ? "（点击切换）" : "（官方同步只读）"}</label>
           <div class="pe-cap-chips" id="me-cap-chips">
-            ${ALL_CAPS.map((cap) => {
-              const active = d.capabilities.includes(cap);
-              return `<button type="button" class="pe-cap-chip ${active ? "active" : ""}" data-me-cap="${cap}">${esc(CAP_LABELS[cap])}</button>`;
-            }).join("")}
+            ${isCustom
+              ? ALL_CAPS.map((cap) => {
+                  const active = d.capabilities.includes(cap);
+                  return `<button type="button" class="pe-cap-chip ${active ? "active" : ""}" data-me-cap="${cap}">${esc(CAP_LABELS[cap])}</button>`;
+                }).join("")
+              : (d.capabilities.length
+                  ? d.capabilities.map((cap) => `<span class="pe-cap-badge-readonly">${esc(CAP_LABELS[cap] || cap)}</span>`).join("")
+                  : `<span class="muted-text" style="font-size:12px;">暂无官方能力标签</span>`)
+            }
           </div>
         </div>
 
         <div class="form-grid-2">
           <div class="field-group">
-            <label>支持画幅比例（逗号分隔）</label>
-            <input id="me-ratios" class="glass-input mono-num" value="${esc(d.aspect_ratios_text)}" placeholder="例如：16:9, 9:16, 1:1" />
+            <label>支持画幅比例（逗号分隔）${!isCustom ? "（只读）" : ""}</label>
+            <input id="me-ratios" class="glass-input mono-num" value="${esc(d.aspect_ratios_text)}" placeholder="例如：16:9, 9:16, 1:1" ${roAttr} />
           </div>
           <div class="field-group">
-            <label>支持视频时长（秒，逗号分隔）</label>
-            <input id="me-durations" class="glass-input mono-num" value="${esc(d.durations_text)}" placeholder="例如：5, 8, 10" />
+            <label>支持视频时长（秒，逗号分隔）${!isCustom ? "（只读）" : ""}</label>
+            <input id="me-durations" class="glass-input mono-num" value="${esc(d.durations_text)}" placeholder="例如：5, 8, 10" ${roAttr} />
           </div>
         </div>
 
@@ -957,11 +969,11 @@
               <span>启用该模型</span>
             </label>
             <label class="checkbox-inline">
-              <input type="checkbox" id="me-canvas-edit" ${d.supports_canvas_edit ? "checked" : ""} />
+              <input type="checkbox" id="me-canvas-edit" ${d.supports_canvas_edit ? "checked" : ""} ${roAttr} />
               <span>支持画布编辑</span>
             </label>
             <label class="checkbox-inline">
-              <input type="checkbox" id="me-neg-prompt" ${d.supports_negative_prompt ? "checked" : ""} />
+              <input type="checkbox" id="me-neg-prompt" ${d.supports_negative_prompt ? "checked" : ""} ${roAttr} />
               <span>支持负向提示词</span>
             </label>
           </div>
@@ -969,15 +981,17 @@
       </div>
     `;
 
-    body.querySelectorAll("[data-me-cap]").forEach((chip) => {
-      chip.onclick = () => {
-        const cap = chip.dataset.meCap;
-        const idx = d.capabilities.indexOf(cap);
-        if (idx >= 0) d.capabilities.splice(idx, 1);
-        else d.capabilities.push(cap);
-        chip.classList.toggle("active", idx < 0);
-      };
-    });
+    if (isCustom) {
+      body.querySelectorAll("[data-me-cap]").forEach((chip) => {
+        chip.onclick = () => {
+          const cap = chip.dataset.meCap;
+          const idx = d.capabilities.indexOf(cap);
+          if (idx >= 0) d.capabilities.splice(idx, 1);
+          else d.capabilities.push(cap);
+          chip.classList.toggle("active", idx < 0);
+        };
+      });
+    }
 
     upgradeSelects(body);
     document.getElementById("model-edit-modal").classList.remove("hidden");
@@ -995,17 +1009,23 @@
       .map((s) => parseInt(s.trim(), 10))
       .filter((n) => Number.isFinite(n) && n > 0);
 
-    const payload = {
-      name: (document.getElementById("me-name")?.value || d.modelId).trim() || d.modelId,
-      media_type: document.getElementById("me-media-type")?.value || d.media_type,
-      capabilities: [...d.capabilities],
-      aspect_ratios: ratios,
-      durations: durations,
-      estimated_cost_usd: parseFloat(document.getElementById("me-cost")?.value || "0") || 0,
-      supports_canvas_edit: !!document.getElementById("me-canvas-edit")?.checked,
-      supports_negative_prompt: !!document.getElementById("me-neg-prompt")?.checked,
-      enabled: !!document.getElementById("me-enabled")?.checked,
-    };
+    const payload = d.is_custom
+      ? {
+          name: (document.getElementById("me-name")?.value || d.modelId).trim() || d.modelId,
+          media_type: document.getElementById("me-media-type")?.value || d.media_type,
+          capabilities: [...d.capabilities],
+          aspect_ratios: ratios,
+          durations: durations,
+          estimated_cost_usd: parseFloat(document.getElementById("me-cost")?.value || "0") || 0,
+          supports_canvas_edit: !!document.getElementById("me-canvas-edit")?.checked,
+          supports_negative_prompt: !!document.getElementById("me-neg-prompt")?.checked,
+          enabled: !!document.getElementById("me-enabled")?.checked,
+        }
+      : {
+          name: (document.getElementById("me-name")?.value || d.modelId).trim() || d.modelId,
+          estimated_cost_usd: parseFloat(document.getElementById("me-cost")?.value || "0") || 0,
+          enabled: !!document.getElementById("me-enabled")?.checked,
+        };
 
     const btn = document.getElementById("me-save-btn");
     btn.disabled = true;
@@ -1417,7 +1437,7 @@
                 <input type="checkbox" class="pe-m-enable" ${m.enabled ? "checked" : ""} />
                 <strong class="mono-num" style="font-size:13px;overflow:hidden;text-overflow:ellipsis;">${esc(modelId)}</strong>
                 <span class="pill-badge">${esc(mTypeLabel)}</span>
-                ${isCustom ? `<span class="pill-badge pill-warn">自定义</span>` : ""}
+                ${isCustom ? `<span class="pill-badge pill-warn">自定义（可编辑参数）</span>` : `<span class="pill-badge" style="opacity:.85;">官方同步（参数只读）</span>`}
                 ${m.enabled ? `<span class="pe-pinned-tag">已启用置顶</span>` : ""}
               </label>
               <button type="button" class="btn-ghost btn-xs btn-danger pe-m-remove">移除</button>
@@ -1432,17 +1452,42 @@
                 <input type="number" step="0.001" min="0" class="glass-input mono-num pe-m-cost" value="${m.estimated_cost_usd ?? 0}" />
               </div>
             </div>
+            ${isCustom ? `
+            <div class="pe-custom-params-row">
+              <div class="field-group">
+                <label style="font-size:11px;">媒体类型</label>
+                <select class="glass-select pe-m-mediatype">
+                  <option value="image" ${m.media_type === "image" ? "selected" : ""}>图片 (image)</option>
+                  <option value="video" ${m.media_type === "video" ? "selected" : ""}>视频 (video)</option>
+                  <option value="text" ${m.media_type === "text" ? "selected" : ""}>文本 (text)</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label style="font-size:11px;">支持画幅（逗号分隔）</label>
+                <input type="text" class="glass-input mono-num pe-m-ratios" value="${esc(Array.isArray(m.aspect_ratios) ? m.aspect_ratios.join(", ") : "")}" placeholder="16:9, 9:16, 1:1" />
+              </div>
+              <div class="field-group">
+                <label style="font-size:11px;">支持时长秒数（逗号分隔）</label>
+                <input type="text" class="glass-input mono-num pe-m-durations" value="${esc(Array.isArray(m.durations) ? m.durations.join(", ") : "")}" placeholder="5, 10" />
+              </div>
+            </div>
+            ` : ""}
             <div class="pe-cap-chips">
-              ${ALL_CAPS.map((cap) => {
-                const active = (m.capabilities || []).includes(cap);
-                return `<button type="button" class="pe-cap-chip ${active ? "active" : ""}" data-cap="${cap}">${esc(CAP_LABELS[cap])}</button>`;
-              }).join("")}
-              ${paramHint ? `<span class="muted-text mono-num" style="font-size:11px;margin-left:auto;align-self:center;">${esc(paramHint)}</span>` : ""}
+              ${isCustom
+                ? ALL_CAPS.map((cap) => {
+                    const active = (m.capabilities || []).includes(cap);
+                    return `<button type="button" class="pe-cap-chip ${active ? "active" : ""}" data-cap="${cap}">${esc(CAP_LABELS[cap])}</button>`;
+                  }).join("")
+                : ((m.capabilities || []).length
+                    ? (m.capabilities || []).map((cap) => `<span class="pe-cap-badge-readonly">${esc(CAP_LABELS[cap] || cap)}</span>`).join("")
+                    : `<span class="muted-text" style="font-size:11px;">未分配能力</span>`)
+              }
+              ${!isCustom ? `<span class="pe-readonly-note mono-num">${esc(paramHint || "官方同步参数只读")}</span>` : ""}
             </div>
             <div class="pe-mask-row ${hasImgEdit ? "" : "muted-mask-row"}">
               <label class="checkbox-inline pe-mask-toggle-label">
-                <input type="checkbox" class="pe-m-mask-toggle" ${m.supports_canvas_edit || m.supports_mask_edit ? "checked" : ""} ${hasImgEdit ? "" : "disabled"} />
-                <span>允许画布编辑</span>
+                <input type="checkbox" class="pe-m-mask-toggle" ${m.supports_canvas_edit || m.supports_mask_edit ? "checked" : ""} ${isCustom && hasImgEdit ? "" : "disabled"} />
+                <span>允许画布编辑${!isCustom ? "（由官方能力决定）" : ""}</span>
               </label>
             </div>
           `;
@@ -1464,39 +1509,64 @@
             if (target) target.estimated_cost_usd = parseFloat(ev.target.value || "0") || 0;
           };
           const maskCb = card.querySelector(".pe-m-mask-toggle");
-          if (maskCb) {
-            maskCb.onchange = () => {
-              const target = d.models.find((item) => item.id === modelId);
-              if (target) {
-                target.supports_canvas_edit = maskCb.checked;
-                target.supports_mask_edit = maskCb.checked;
-                target.custom_override = true;
-              }
-            };
-          }
-          card.querySelectorAll(".pe-cap-chip").forEach((chip) => {
-            chip.onclick = () => {
-              const target = d.models.find((item) => item.id === modelId);
-              if (!target) return;
-              const cap = chip.dataset.cap;
-              const idx = target.capabilities.indexOf(cap);
-              if (idx >= 0) target.capabilities.splice(idx, 1);
-              else target.capabilities.push(cap);
-              target.custom_override = true;
-              chip.classList.toggle("active", idx < 0);
-              if (cap === "image_edit" && maskCb) {
-                const nowHas = target.capabilities.includes("image_edit");
-                maskCb.disabled = !nowHas;
-                if (!nowHas) {
-                  target.supports_canvas_edit = false;
-                  target.supports_mask_edit = false;
-                  maskCb.checked = false;
+          if (isCustom) {
+            const mtSel = card.querySelector(".pe-m-mediatype");
+            if (mtSel) {
+              mtSel.onchange = () => {
+                const target = d.models.find((item) => item.id === modelId);
+                if (target) target.media_type = mtSel.value;
+              };
+            }
+            const ratioInp = card.querySelector(".pe-m-ratios");
+            if (ratioInp) {
+              ratioInp.oninput = () => {
+                const target = d.models.find((item) => item.id === modelId);
+                if (target) {
+                  target.aspect_ratios = ratioInp.value.split(",").map((s) => s.trim()).filter(Boolean);
                 }
-                const row = card.querySelector(".pe-mask-row");
-                if (row) row.classList.toggle("muted-mask-row", !nowHas);
-              }
-            };
-          });
+              };
+            }
+            const durInp = card.querySelector(".pe-m-durations");
+            if (durInp) {
+              durInp.oninput = () => {
+                const target = d.models.find((item) => item.id === modelId);
+                if (target) {
+                  target.durations = durInp.value.split(",").map((s) => parseInt(s.trim(), 10)).filter((n) => Number.isFinite(n) && n > 0);
+                }
+              };
+            }
+            if (maskCb) {
+              maskCb.onchange = () => {
+                const target = d.models.find((item) => item.id === modelId);
+                if (target) {
+                  target.supports_canvas_edit = maskCb.checked;
+                  target.supports_mask_edit = maskCb.checked;
+                }
+              };
+            }
+            card.querySelectorAll(".pe-cap-chip").forEach((chip) => {
+              chip.onclick = () => {
+                const target = d.models.find((item) => item.id === modelId);
+                if (!target) return;
+                const cap = chip.dataset.cap;
+                const idx = target.capabilities.indexOf(cap);
+                if (idx >= 0) target.capabilities.splice(idx, 1);
+                else target.capabilities.push(cap);
+                chip.classList.toggle("active", idx < 0);
+                if (cap === "image_edit" && maskCb) {
+                  const nowHas = target.capabilities.includes("image_edit");
+                  maskCb.disabled = !nowHas;
+                  if (!nowHas) {
+                    target.supports_canvas_edit = false;
+                    target.supports_mask_edit = false;
+                    maskCb.checked = false;
+                  }
+                  const row = card.querySelector(".pe-mask-row");
+                  if (row) row.classList.toggle("muted-mask-row", !nowHas);
+                }
+              };
+            });
+          }
           card.querySelector(".pe-m-remove").onclick = () => {
             d.models = d.models.filter((item) => item.id !== modelId);
             renderProviderEditModalBody();
@@ -1576,16 +1646,24 @@
                   durations: rm.durations,
                   recommended_media: rm.recommended_media,
                   detected_mask_edit: !!rm.detected_mask_edit,
+                  supports_canvas_edit: !!rm.supports_canvas_edit,
                   supports_mask_edit: typeof rm.supports_mask_edit === "boolean" ? rm.supports_mask_edit : !!rm.detected_mask_edit,
                   capabilities: Array.isArray(rm.capabilities) ? rm.capabilities : ["text2image"],
+                  is_custom: false,
                   estimated_cost_usd: rm.estimated_cost_usd ?? 0,
                   enabled: !!rm.recommended_media,
                 });
               } else {
                 const ex = byId.get(rm.id);
-                if (!ex.media_type && rm.media_type) ex.media_type = rm.media_type;
-                if (!ex.protocol && rm.protocol) ex.protocol = rm.protocol;
-                if (typeof rm.detected_mask_edit === "boolean") ex.detected_mask_edit = rm.detected_mask_edit;
+                if (!ex.is_custom) {
+                  if (rm.media_type) ex.media_type = rm.media_type;
+                  if (rm.protocol) ex.protocol = rm.protocol;
+                  if (Array.isArray(rm.capabilities)) ex.capabilities = [...rm.capabilities];
+                  if (Array.isArray(rm.aspect_ratios)) ex.aspect_ratios = [...rm.aspect_ratios];
+                  if (Array.isArray(rm.durations)) ex.durations = [...rm.durations];
+                  if (typeof rm.supports_canvas_edit === "boolean") ex.supports_canvas_edit = rm.supports_canvas_edit;
+                  if (typeof rm.detected_mask_edit === "boolean") ex.detected_mask_edit = rm.detected_mask_edit;
+                }
               }
             });
             toast(`已合并 ${(res.models || []).length} 个实时接口模型`);
