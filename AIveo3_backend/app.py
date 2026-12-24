@@ -868,6 +868,13 @@ def create_app() -> Flask:
             else:
                 new_creds.pop("custom_base_url", None)
 
+        # Preserve previously persisted official_meta when saving account updates
+        existing_catalog_by_id = {
+            str(m.get("id") or "").strip(): m
+            for m in (existing.get("models_catalog") or [])
+            if isinstance(m, dict) and m.get("id")
+        }
+
         # Normalize models_catalog so every enabled model has metadata
         normalized_catalog = []
         seen_ids = set()
@@ -876,12 +883,23 @@ def create_app() -> Flask:
                 mid = str(item["id"]).strip()
                 if mid and mid not in seen_ids:
                     seen_ids.add(mid)
-                    normalized_catalog.append(provider_registry.normalize_model_meta(variant, item))
+                    item_copy = dict(item)
+                    if not item_copy.get("is_custom") and not item_copy.get("official_meta") and not item_copy.get("_raw_api_meta"):
+                        prev = existing_catalog_by_id.get(mid)
+                        if prev and prev.get("official_meta"):
+                            item_copy["official_meta"] = prev["official_meta"]
+                    normalized_catalog.append(provider_registry.normalize_model_meta(variant, item_copy))
         for mid in (enabled_models or []):
             mid = str(mid).strip()
             if mid and mid not in seen_ids:
                 seen_ids.add(mid)
-                normalized_catalog.append(provider_registry.infer_model_meta(variant, mid))
+                prev = existing_catalog_by_id.get(mid)
+                if prev and prev.get("official_meta"):
+                    normalized_catalog.append(
+                        provider_registry.infer_model_meta(variant, mid, raw_api_meta=prev["official_meta"])
+                    )
+                else:
+                    normalized_catalog.append(provider_registry.infer_model_meta(variant, mid))
 
         now = db.utc_now_iso()
         with db.db_session() as conn:
@@ -953,23 +971,61 @@ def create_app() -> Flask:
         if not res.get("ok"):
             return jsonify(res), 200
         fetched_models = res.get("models") or []
-        fetched_ids = [m["id"] for m in fetched_models]
-        # Keep intersection of previously enabled models if non-empty, else enable recommended media models
+        prev_catalog = acc.get("models_catalog") or []
+        prev_by_id = {
+            str(m.get("id") or "").strip(): m
+            for m in prev_catalog
+            if isinstance(m, dict) and m.get("id")
+        }
         prev_enabled = set(acc.get("enabled_models") or [])
-        new_enabled = [mid for mid in fetched_ids if mid in prev_enabled]
+
+        # Refresh official models while preserving admin alias/cost tweaks
+        merged_models = []
+        merged_ids = set()
+        for fm in fetched_models:
+            mid = str(fm.get("id") or "").strip()
+            if not mid or mid in merged_ids:
+                continue
+            merged_ids.add(mid)
+            item = dict(fm)
+            prev = prev_by_id.get(mid)
+            if prev and not prev.get("is_custom"):
+                if prev.get("name") and prev["name"] != mid and prev["name"] != item.get("name"):
+                    item["name"] = prev["name"]
+                if prev.get("estimated_cost_usd") is not None:
+                    try:
+                        item["estimated_cost_usd"] = float(prev["estimated_cost_usd"])
+                    except (TypeError, ValueError):
+                        pass
+            merged_models.append(item)
+
+        # CRITICAL: Never wipe out user-added custom models (is_custom=True) when syncing official models
+        preserved_custom_ids = []
+        for pm in prev_catalog:
+            if isinstance(pm, dict) and pm.get("is_custom") and pm.get("id"):
+                cid = str(pm["id"]).strip()
+                if cid and cid not in merged_ids:
+                    merged_ids.add(cid)
+                    merged_models.append(provider_registry.normalize_model_meta(variant, pm))
+                    preserved_custom_ids.append(cid)
+
+        all_ids = [m["id"] for m in merged_models]
+        new_enabled = [mid for mid in all_ids if mid in prev_enabled]
         if not new_enabled:
-            new_enabled = [m["id"] for m in fetched_models if m.get("recommended_media")] or fetched_ids
+            new_enabled = [m["id"] for m in merged_models if m.get("recommended_media")] or all_ids
         with db.db_session() as conn:
             conn.execute(
                 "UPDATE provider_accounts SET models_catalog_json = ?, enabled_models_json = ?, updated_at = ? WHERE id = ?",
                 (
-                    json.dumps(fetched_models, ensure_ascii=False),
+                    json.dumps(merged_models, ensure_ascii=False),
                     json.dumps(new_enabled, ensure_ascii=False),
                     db.utc_now_iso(),
                     account_id,
                 ),
             )
+        res["models"] = merged_models
         res["enabled_models"] = new_enabled
+        res["preserved_custom_count"] = len(preserved_custom_ids)
         return jsonify(res), 200
 
     @app.route("/api/admin/accounts/<account_id>/models/<path:model_id>", methods=["PUT"])
