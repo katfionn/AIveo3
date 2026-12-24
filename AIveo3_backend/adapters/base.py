@@ -26,16 +26,17 @@ class GenerationRequest:
 
 @dataclass
 class GenerationResult:
-    media_type: str  # "video" or "image"
-    content_bytes: bytes
-    mime_type: str
-    endpoint_url: str
+    media_type: str  # "video", "image", or "text"
+    content_bytes: bytes = b""
+    mime_type: str = "text/plain"
+    endpoint_url: str = ""
     http_status: int = 200
     ttft_ms: int = 0
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
     response_summary: str = ""
+    text_content: str = ""
     raw_metadata: Dict[str, Any] = field(default_factory=dict)
 
 

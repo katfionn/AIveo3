@@ -10,7 +10,7 @@ import db
 import provider_registry
 from adapters import create_adapter
 from adapters.base import GenerationRequest
-from services import media_service, session_service, telemetry
+from services import context_router, media_service, session_service, telemetry
 
 EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=6)
 
@@ -94,10 +94,15 @@ def submit_task(
         task_id=task_id,
     )
 
-    # Build context-aware prompt (if enabled and not purely strict white-bg override)
-    effective_prompt = (
-        session_service.build_context_prompt(session_id, prompt) if use_session_context else prompt
+    # Context isolation:
+    # - text_chat keeps multi-turn chat history + <=10-turn context summary compression
+    # - image/video modes NEVER blindly concatenate raw history; the priority text model judges context in worker
+    chat_messages = (
+        session_service.build_chat_messages(session_id, prompt, exclude_latest=True)
+        if mode == "text_chat"
+        else None
     )
+    effective_prompt = prompt
 
     EXECUTOR.submit(
         _execute_task_worker,
@@ -118,6 +123,8 @@ def submit_task(
         source_media_id=source_media_id,
         last_frame_media_id=last_frame_media_id,
         mask_media_id=mask_media_id,
+        chat_messages=chat_messages,
+        use_session_context=use_session_context,
     )
 
     return get_task(task_id)
@@ -151,6 +158,8 @@ def _execute_task_worker(
     source_media_id: Optional[str],
     last_frame_media_id: Optional[str],
     mask_media_id: Optional[str] = None,
+    chat_messages: Optional[List[Dict[str, str]]] = None,
+    use_session_context: bool = True,
 ) -> None:
     t0 = time.time()
     _update_task(task_id, status="running", progress=10, started_at=db.utc_now_iso())
@@ -180,10 +189,24 @@ def _execute_task_worker(
         if mask_media_id:
             mask_image_path, _ = media_service.ensure_local_file(mask_media_id)
 
+        final_prompt = effective_prompt
+        if mode != "text_chat" and (use_session_context or not (raw_prompt or "").strip()):
+            final_prompt = context_router.compose_media_prompt_with_text_model(
+                session_id=session_id,
+                mode=mode,
+                raw_prompt=raw_prompt,
+                user=user,
+                client_ip=client_ip,
+                exclude_latest_turn=True,
+            )
+        extra_params: Dict[str, Any] = {}
+        if chat_messages:
+            extra_params["chat_messages"] = chat_messages
+
         gen_req = GenerationRequest(
             mode=mode,
             model_id=model_meta["id"],
-            prompt=effective_prompt,
+            prompt=final_prompt,
             negative_prompt=negative_prompt,
             aspect_ratio=aspect_ratio,
             duration_sec=duration_sec,
@@ -191,6 +214,7 @@ def _execute_task_worker(
             source_video_path=source_video_path,
             last_frame_image=last_frame_path,
             mask_image_path=mask_image_path,
+            extra_params=extra_params,
         )
 
         general_cfg = db.get_setting("general")
@@ -211,24 +235,35 @@ def _execute_task_worker(
         )
         endpoint_url = result.endpoint_url
 
-        saved_media = media_service.save_media_bytes(
-            user_id=user["id"],
-            content=result.content_bytes,
-            media_type=result.media_type,
-            mime_type=result.mime_type,
-            session_id=session_id,
-        )
-
         duration_ms = int((time.time() - t0) * 1000)
-        _update_task(
-            task_id,
-            status="succeeded",
-            progress=100,
-            result_media_id=saved_media["id"],
-            finished_at=db.utc_now_iso(),
-            duration_ms=duration_ms,
-        )
-        session_service.attach_media_to_task_message(task_id, saved_media["id"])
+        if result.media_type == "text":
+            reply_text = (result.text_content or result.content_bytes.decode("utf-8", errors="ignore")).strip()
+            _update_task(
+                task_id,
+                status="succeeded",
+                progress=100,
+                result_text=reply_text,
+                finished_at=db.utc_now_iso(),
+                duration_ms=duration_ms,
+            )
+            session_service.attach_text_to_task_message(task_id, reply_text)
+        else:
+            saved_media = media_service.save_media_bytes(
+                user_id=user["id"],
+                content=result.content_bytes,
+                media_type=result.media_type,
+                mime_type=result.mime_type,
+                session_id=session_id,
+            )
+            _update_task(
+                task_id,
+                status="succeeded",
+                progress=100,
+                result_media_id=saved_media["id"],
+                finished_at=db.utc_now_iso(),
+                duration_ms=duration_ms,
+            )
+            session_service.attach_media_to_task_message(task_id, saved_media["id"])
 
         telemetry.record_api_log(
             client_ip=client_ip,

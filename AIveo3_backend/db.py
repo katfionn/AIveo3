@@ -84,6 +84,8 @@ def _run_schema_migrations(conn: sqlite3.Connection) -> None:
     _ensure_column(conn, "media_assets", "asset_source", "TEXT NOT NULL DEFAULT 'generated'")
     _ensure_column(conn, "media_assets", "hls_dir", "TEXT")
     _ensure_column(conn, "media_assets", "hls_status", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "generation_tasks", "result_text", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "session_messages", "assistant_text", "TEXT NOT NULL DEFAULT ''")
 
 
 def init_db() -> None:
@@ -169,6 +171,8 @@ def init_db() -> None:
                 progress INTEGER NOT NULL DEFAULT 0,
                 error_message TEXT,
                 result_media_id TEXT,
+                assistant_text TEXT NOT NULL DEFAULT '',
+                result_text TEXT NOT NULL DEFAULT '',
                 source_media_id TEXT,
                 started_at TEXT,
                 finished_at TEXT,

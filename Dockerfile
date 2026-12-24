@@ -21,6 +21,12 @@ COPY AIveo3_backend /app/AIveo3_backend
 COPY Veo3_frontend /app/Veo3_frontend
 COPY AIveo3_Logo.png /app/AIveo3_Logo.png
 
+RUN mkdir -p /app/Veo3_frontend/vendor && \
+    if [ ! -f /app/Veo3_frontend/vendor/hls.min.js ]; then \
+      curl -fsSL https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js -o /app/Veo3_frontend/vendor/hls.min.js || \
+      curl -fsSL https://unpkg.com/hls.js@1.5.18/dist/hls.min.js -o /app/Veo3_frontend/vendor/hls.min.js; \
+    fi
+
 RUN python3 /app/AIveo3_backend/scripts/generate_assets.py && mkdir -p /app/data
 
 EXPOSE 5000

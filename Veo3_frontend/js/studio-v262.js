@@ -1,4 +1,4 @@
-/* AIVeo3 v2.6.2 — Multi-image reference upload & @ mention placeholder enhancer */
+/* AIVeo3 v2.6.6 — Multi-image reference upload & @ mention placeholder enhancer */
 (() => {
   const MAX_EXTRA_REFS = 8;
   let extraRefs = [];
@@ -18,7 +18,7 @@
     const ta = document.querySelector('#mode-form-fields textarea[name="prompt"]');
     if (!ta) return;
     const ph = ta.getAttribute("placeholder") || "";
-    if (ph && !ph.includes("@")) {
+    if (ph && !ph.includes("@") && !ph.includes("留空")) {
       const clean = ph.replace(/\.\.\.$/, "");
       ta.setAttribute("placeholder", `${clean}（输入 @ 可引用历史素材）...`);
     }
@@ -145,56 +145,22 @@
     }
   }
 
-  function wrapGenerateRequest() {
-    const api = window.AIVeo3API;
-    if (!api || typeof api.request !== "function" || api.__v262Wrapped) return;
-    const origRequest = api.request;
-    api.request = async function (path, options = {}) {
-      if (
-        path === "/api/generate" &&
-        options &&
-        String(options.method || "GET").toUpperCase() === "POST" &&
-        typeof options.body === "string" &&
-        extraRefs.length > 0
-      ) {
-        try {
-          const payload = JSON.parse(options.body);
-          if (!Array.isArray(payload.reference_media_ids)) {
-            payload.reference_media_ids = [];
-          }
-          if (payload.mode === "image_edit" && !payload.source_media_id) {
-            payload.source_media_id = extraRefs[0].id;
-            extraRefs.slice(1).forEach((m) => {
-              if (m.id && !payload.reference_media_ids.includes(m.id)) {
-                payload.reference_media_ids.push(m.id);
-              }
-            });
-          } else {
-            extraRefs.forEach((m) => {
-              if (m.id && !payload.reference_media_ids.includes(m.id)) {
-                payload.reference_media_ids.push(m.id);
-              }
-            });
-          }
-          const patchedOpts = Object.assign({}, options, { body: JSON.stringify(payload) });
-          const res = await origRequest.call(this, path, patchedOpts);
-          extraRefs = [];
-          renderMultiRefIntoStrip();
-          return res;
-        } catch (_e) {
-          // Fallback to original request if body isn't JSON
-        }
-      }
-      return origRequest.call(this, path, options);
-    };
-    api.__v262Wrapped = true;
-  }
+  // Expose direct API so studio.js always merges all uploaded reference images reliably
+  window.AIVeo3V262 = {
+    getExtraRefs() {
+      return extraRefs.slice();
+    },
+    clearExtraRefs() {
+      extraRefs = [];
+      renderMultiRefIntoStrip();
+    },
+    render: renderMultiRefIntoStrip,
+  };
 
   let inited = false;
   function init() {
     if (inited) return;
     inited = true;
-    wrapGenerateRequest();
     const strip = document.getElementById("composer-media-strip");
     if (strip) {
       stripObserver = new MutationObserver(() => {
