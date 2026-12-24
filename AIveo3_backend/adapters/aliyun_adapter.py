@@ -72,6 +72,8 @@ class AliyunBailianAdapter(BaseProviderAdapter):
         progress_cb: Optional[Callable[[int, str], None]] = None,
     ) -> GenerationResult:
         protocol = model_meta.get("protocol", "dashscope_video")
+        if req.mode == "text_chat" or protocol in ("dashscope_chat", "openai_chat"):
+            return self._run_chat(req, progress_cb)
         if protocol in ("openai_images", "openai_image", "openai_chat_image"):
             return OpenAIProviderAdapter(self.variant, self.credentials).generate(
                 req, model_meta, poll_interval, timeout_sec, progress_cb
@@ -220,7 +222,7 @@ class AliyunBailianAdapter(BaseProviderAdapter):
         else:
             headers = self._build_headers(async_mode=False)
             content_parts = [{"text": req.prompt}]
-            for ref in req.reference_images[:3]:
+            for ref in req.reference_images[:8]:
                 content_parts.append({"image": read_file_as_data_uri(ref)})
             payload = {
                 "model": req.model_id,
@@ -268,3 +270,21 @@ class AliyunBailianAdapter(BaseProviderAdapter):
             ttft_ms=ttft_ms,
             response_summary=f"DashScope image ({req.model_id}) succeeded ({len(content_bytes)} bytes)",
         )
+
+    def _run_chat(
+        self,
+        req: GenerationRequest,
+        progress_cb: Optional[Callable[[int, str], None]],
+    ) -> GenerationResult:
+        base_url = provider_registry.resolve_base_url(self.variant, self.credentials).rstrip("/")
+        if "/compatible-mode/v1" in base_url:
+            compat_base = base_url
+        elif "/api/v1" in base_url:
+            compat_base = base_url.split("/api/v1")[0] + "/compatible-mode/v1"
+        else:
+            compat_base = base_url
+        compat_creds = dict(self.credentials)
+        compat_creds["custom_base_url"] = compat_base
+        compat_variant = dict(self.variant)
+        compat_variant["auth_type"] = "bearer_token"
+        return OpenAIProviderAdapter(compat_variant, compat_creds)._run_chat(req, progress_cb)

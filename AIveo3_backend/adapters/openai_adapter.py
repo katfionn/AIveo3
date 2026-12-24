@@ -12,6 +12,7 @@ from adapters.base import (
     GenerationRequest,
     GenerationResult,
     download_binary,
+    read_file_as_data_uri,
 )
 
 ASPECT_TO_OPENAI_SIZE = {
@@ -67,6 +68,8 @@ class OpenAIProviderAdapter(BaseProviderAdapter):
         progress_cb: Optional[Callable[[int, str], None]] = None,
     ) -> GenerationResult:
         protocol = model_meta.get("protocol", "openai_image")
+        if req.mode == "text_chat" or protocol == "openai_chat":
+            return self._run_chat(req, progress_cb)
         if req.mode in ("text2video", "img2video", "video_edit", "tvc") or protocol in ("openai_videos", "openai_video"):
             return self._run_videos(req, poll_interval, timeout_sec, progress_cb)
         if protocol in ("openai_images", "openai_image", "openai_chat_image") or req.mode in ("text2image", "image_edit", "ecommerce"):
@@ -223,4 +226,76 @@ class OpenAIProviderAdapter(BaseProviderAdapter):
             ttft_ms=ttft_ms,
             response_summary=f"OpenAI Video task {task_id} completed ({len(content_bytes)} bytes)",
             raw_metadata={"remote_task_id": task_id},
+        )
+
+    def _run_chat(
+        self,
+        req: GenerationRequest,
+        progress_cb: Optional[Callable[[int, str], None]],
+    ) -> GenerationResult:
+        base_url = provider_registry.resolve_base_url(self.variant, self.credentials).rstrip("/")
+        if self.variant.get("auth_type") == "azure_api_key":
+            api_ver = (self.credentials.get("api_version") or "2025-04-01-preview").strip()
+            url = f"{base_url}/chat/completions?api-version={api_ver}"
+        else:
+            url = f"{base_url}/chat/completions"
+        headers = self._build_headers(json_content=True)
+        if progress_cb:
+            progress_cb(30, "正在请求文本对话模型")
+
+        chat_messages = list((req.extra_params or {}).get("chat_messages") or [])
+        if not chat_messages:
+            chat_messages = [{"role": "user", "content": req.prompt}]
+
+        # Attach reference images to the last user message if present
+        if req.reference_images and chat_messages:
+            last_msg = dict(chat_messages[-1])
+            if last_msg.get("role") == "user" and isinstance(last_msg.get("content"), str):
+                parts = [{"type": "text", "text": last_msg["content"]}]
+                for img_path in req.reference_images[:4]:
+                    try:
+                        parts.append({"type": "image_url", "image_url": {"url": read_file_as_data_uri(img_path)}})
+                    except Exception:
+                        pass
+                last_msg["content"] = parts
+                chat_messages[-1] = last_msg
+
+        payload: Dict[str, Any] = {
+            "model": req.model_id,
+            "messages": chat_messages,
+        }
+        if (req.extra_params or {}).get("temperature") is not None:
+            payload["temperature"] = float(req.extra_params["temperature"])
+        if (req.extra_params or {}).get("max_tokens") is not None:
+            payload["max_tokens"] = int(req.extra_params["max_tokens"])
+
+        t0 = time.time()
+        resp = requests.post(url, headers=headers, json=payload, proxies=self.proxies, timeout=120)
+        ttft_ms = int((time.time() - t0) * 1000)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"文本模型请求失败 ({resp.status_code}): {resp.text[:500]}")
+
+        body = resp.json()
+        choices = body.get("choices") or []
+        if not choices:
+            raise RuntimeError(f"文本模型返回为空: {str(body)[:300]}")
+        msg_obj = choices[0].get("message") or {}
+        content = msg_obj.get("content") or ""
+        if isinstance(content, list):
+            content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
+        content = str(content).strip()
+
+        usage = body.get("usage") or {}
+        return GenerationResult(
+            media_type="text",
+            content_bytes=content.encode("utf-8"),
+            mime_type="text/plain; charset=utf-8",
+            endpoint_url=url,
+            http_status=resp.status_code,
+            ttft_ms=ttft_ms,
+            prompt_tokens=int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0),
+            completion_tokens=int(usage.get("completion_tokens") or usage.get("output_tokens") or 0),
+            total_tokens=int(usage.get("total_tokens") or 0),
+            response_summary=content[:260],
+            text_content=content,
         )

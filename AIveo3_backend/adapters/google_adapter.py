@@ -57,6 +57,8 @@ class GoogleProviderAdapter(BaseProviderAdapter):
     ) -> GenerationResult:
         protocol = model_meta.get("protocol", "veo_predict")
         low_mid = (req.model_id or "").lower()
+        if req.mode == "text_chat" or protocol == "gemini_chat":
+            return self._run_gemini_chat(req, progress_cb)
         # Defensive routing: never route Gemini/Nano-Banana/Omni models to deprecated :predict
         if req.mode in ("text2video", "img2video", "video_edit", "tvc") or "veo" in low_mid or protocol == "veo_predict":
             return self._run_veo(req, poll_interval, timeout_sec, progress_cb)
@@ -303,3 +305,88 @@ class GoogleProviderAdapter(BaseProviderAdapter):
                         response_summary=f"Gemini Image generated {len(content_bytes)} bytes",
                     )
         raise RuntimeError(f"Gemini Image 响应中未找到图像分片: {str(data)[:300]}")
+
+    def _run_gemini_chat(
+        self,
+        req: GenerationRequest,
+        progress_cb: Optional[Callable[[int, str], None]],
+    ) -> GenerationResult:
+        headers, params = self._build_headers_and_params()
+        url = provider_registry.resolve_endpoint(
+            self.variant, self.credentials, "image_generate_gemini", model=req.model_id
+        )
+        if progress_cb:
+            progress_cb(30, "正在请求 Google Gemini 文本对话模型")
+
+        chat_messages = list((req.extra_params or {}).get("chat_messages") or [])
+        if not chat_messages:
+            chat_messages = [{"role": "user", "content": req.prompt}]
+
+        system_parts = []
+        contents = []
+        for idx, m in enumerate(chat_messages):
+            role = m.get("role", "user")
+            text = m.get("content", "")
+            if isinstance(text, list):
+                text = "\n".join(p.get("text", "") for p in text if isinstance(p, dict))
+            text = str(text or "")
+            if role == "system":
+                if text.strip():
+                    system_parts.append({"text": text.strip()})
+                continue
+            g_role = "model" if role == "assistant" else "user"
+            parts = [{"text": text}]
+            if idx == len(chat_messages) - 1 and g_role == "user" and req.reference_images:
+                for img_path in req.reference_images[:4]:
+                    try:
+                        b64, mime = read_file_as_base64(img_path)
+                        parts.append({"inlineData": {"mimeType": mime, "data": b64}})
+                    except Exception:
+                        pass
+            contents.append({"role": g_role, "parts": parts})
+
+        if not contents:
+            contents = [{"role": "user", "parts": [{"text": req.prompt}]}]
+
+        payload: Dict[str, Any] = {"contents": contents}
+        if system_parts:
+            payload["systemInstruction"] = {"parts": system_parts}
+        gen_cfg: Dict[str, Any] = {}
+        if (req.extra_params or {}).get("temperature") is not None:
+            gen_cfg["temperature"] = float(req.extra_params["temperature"])
+        if (req.extra_params or {}).get("max_tokens") is not None:
+            gen_cfg["maxOutputTokens"] = int(req.extra_params["max_tokens"])
+        if gen_cfg:
+            payload["generationConfig"] = gen_cfg
+
+        t0 = time.time()
+        resp = requests.post(url, headers=headers, params=params, json=payload, proxies=self.proxies, timeout=120)
+        ttft_ms = int((time.time() - t0) * 1000)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Gemini 文本请求失败 ({resp.status_code}): {resp.text[:500]}")
+
+        body = resp.json()
+        candidates = body.get("candidates") or []
+        text_chunks = []
+        if candidates:
+            for part in (candidates[0].get("content") or {}).get("parts") or []:
+                if part.get("text"):
+                    text_chunks.append(str(part["text"]))
+        content = "".join(text_chunks).strip()
+        if not content:
+            raise RuntimeError(f"Gemini 文本模型返回为空: {str(body)[:300]}")
+
+        usage = body.get("usageMetadata") or {}
+        return GenerationResult(
+            media_type="text",
+            content_bytes=content.encode("utf-8"),
+            mime_type="text/plain; charset=utf-8",
+            endpoint_url=url,
+            http_status=resp.status_code,
+            ttft_ms=ttft_ms,
+            prompt_tokens=int(usage.get("promptTokenCount") or 0),
+            completion_tokens=int(usage.get("candidatesTokenCount") or 0),
+            total_tokens=int(usage.get("totalTokenCount") or 0),
+            response_summary=content[:260],
+            text_content=content,
+        )

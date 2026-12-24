@@ -187,7 +187,7 @@
     container.innerHTML = `
       <div class="obsidian-player ${isSoftware ? "is-sw-decode" : "is-hw-decode"} is-loading is-paused">
         ${posterUrl ? `<img class="op-poster" src="${posterUrl}" alt="视频封面" />` : ""}
-        <video class="op-video" playsinline preload="auto" ${posterUrl ? `poster="${posterUrl}"` : ""}></video>
+        <video class="op-video" playsinline preload="metadata" ${posterUrl ? `poster="${posterUrl}"` : ""}></video>
         ${isSoftware ? `<canvas class="op-sw-canvas"></canvas>` : ""}
         <div class="op-loading-overlay" aria-hidden="true">
           <span class="op-spinner"></span>
@@ -353,14 +353,15 @@
       video.play().catch(() => {});
     }, { once: true });
 
+    let fallbackLoaded = false;
     function loadFallback() {
-      if (destroyed || !fallbackUrl) return;
+      if (destroyed || fallbackLoaded || !fallbackUrl) return;
+      fallbackLoaded = true;
       if (hls) {
         try { hls.destroy(); } catch (_e) {}
         hls = null;
       }
       video.src = fallbackUrl;
-      video.load();
     }
 
     if (hlsUrl && window.Hls && window.Hls.isSupported()) {
