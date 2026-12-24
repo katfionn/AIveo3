@@ -234,6 +234,12 @@
                 </span>
                 <span class="domain-rail-txt">图片</span>
               </button>
+              <button type="button" class="domain-rail-btn" data-group="chat" title="文本对话（由后台路由优先级自动调用文本模型）" aria-label="文本对话">
+                <span class="domain-rail-ico" aria-hidden="true">
+                  <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                </span>
+                <span class="domain-rail-txt">对话</span>
+              </button>
             </div>
 
             <!-- Main Composer Body -->
@@ -761,14 +767,33 @@
     </div>
   </div>
 
+  <!-- Admin Single Model Parameter Edit Modal -->
+  <div id="model-edit-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="编辑模型参数与能力">
+    <div class="glass-card modal-dialog" style="max-width:640px;width:92vw;">
+      <div class="modal-header">
+        <div>
+          <h3 id="me-modal-title">编辑模型参数</h3>
+          <span id="me-modal-sub" class="muted-text">调整模型别名、支持能力、画幅比例、时长与预估单次费用</span>
+        </div>
+        <button id="me-close-btn" class="modal-close-icon-btn" type="button" aria-label="关闭模型编辑"><svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+      </div>
+      <div id="me-modal-body" class="modal-body" style="padding:18px 22px;max-height:72vh;overflow-y:auto;"></div>
+      <div class="modal-footer">
+        <button id="me-cancel-btn" class="btn-ghost btn-sm" type="button">取消</button>
+        <button id="me-save-btn" class="btn-primary btn-sm" type="button">保存参数</button>
+      </div>
+    </div>
+  </div>
+
   <script data-cfasync="false" src="/js/icons.js?v=2.6.4"></script>
   <script data-cfasync="false" src="/js/glass-ui.js?v=2.6.4"></script>
   <script data-cfasync="false" src="/js/raytrace.js?v=2.6.4"></script>
   <script data-cfasync="false" src="/js/api.js?v=2.6.4"></script>
-  <script data-cfasync="false" src="/js/video-player.js?v=2.6.4"></script>
-  <script data-cfasync="false" src="/js/studio.js?v=2.6.4"></script>
-  <script data-cfasync="false" src="/js/studio-v262.js?v=2.6.5"></script>
-  <script data-cfasync="false" src="/js/admin.js?v=2.6.4"></script>
+  <script data-cfasync="false" src="/vendor/hls.min.js?v=1.5.18"></script>
+  <script data-cfasync="false" src="/js/video-player.js?v=2.6.6"></script>
+  <script data-cfasync="false" src="/js/studio.js?v=2.6.6"></script>
+  <script data-cfasync="false" src="/js/studio-v262.js?v=2.6.6"></script>
+  <script data-cfasync="false" src="/js/admin.js?v=2.6.6"></script>
   <script data-cfasync="false" src="/js/main.js?v=2.6.4"></script>
 </body>
 </html>
