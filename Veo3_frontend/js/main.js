@@ -202,7 +202,15 @@
     showLogin();
   }
 
+  let bootstrapped = false;
   async function bootstrap() {
+    if (bootstrapped) return;
+    bootstrapped = true;
+    document.querySelectorAll(".brand-logo-lg, .brand-logo-sm").forEach((img) => {
+      img.addEventListener("error", () => {
+        img.style.display = "none";
+      });
+    });
     registerPWA();
     initMorphingTopBar();
     window.AIVeo3Raytrace.init();
@@ -328,9 +336,12 @@
     },
   };
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", bootstrap);
-  } else {
+  // All scripts sit at the end of <body>; run immediately when DOM nodes already exist
+  // (immune to Cloudflare Rocket Loader spoofing document.readyState === "loading").
+  if (document.getElementById("login-view") && document.getElementById("app-shell")) {
     bootstrap();
+  } else {
+    document.addEventListener("DOMContentLoaded", bootstrap, { once: true });
+    window.addEventListener("load", bootstrap, { once: true });
   }
 })();

@@ -186,7 +186,10 @@
     api.__v262Wrapped = true;
   }
 
+  let inited = false;
   function init() {
+    if (inited) return;
+    inited = true;
     wrapGenerateRequest();
     const strip = document.getElementById("composer-media-strip");
     if (strip) {
@@ -204,9 +207,10 @@
     }
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
-  } else {
+  if (document.getElementById("composer-media-strip") || document.getElementById("mode-form-fields")) {
     init();
+  } else {
+    document.addEventListener("DOMContentLoaded", init, { once: true });
+    window.addEventListener("load", init, { once: true });
   }
 })();
