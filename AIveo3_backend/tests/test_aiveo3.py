@@ -56,7 +56,7 @@ def _login(client, username="testadmin", password="SecretPass123!"):
 def test_health_pwa_and_auth_rbac(client):
     health = client.get("/api/health")
     assert health.status_code == 200
-    assert health.get_json()["version"] == "2.3.0"
+    assert health.get_json()["version"] == "2.6.0"
     assert client.get("/api/auth/me").status_code == 401
 
     # Verify PWA endpoints
@@ -160,7 +160,8 @@ def test_dynamic_provider_catalog_variants_and_capability_filtering(client):
 
     eco_models = client.get("/api/models?capability=ecommerce", headers=admin_hdr).get_json()["models"]
     assert any(m["provider"] == "openai" for m in eco_models)
-    assert all("ecommerce" in m["capabilities"] for m in eco_models)
+    assert all(("text2image" in m["capabilities"] or "image_edit" in m["capabilities"]) for m in eco_models)
+    assert all("ecommerce" not in m["capabilities"] for m in eco_models)
 
 
 def test_tvc_and_ecommerce_structured_validation_and_policies(client):
@@ -652,8 +653,10 @@ def test_models_api_handles_missing_media_type_and_mask_edit_toggle(client):
     assert img_models["gpt-image-1.5"]["media_type"] == "image"
     assert img_models["gpt-image-1.5"]["supports_mask_edit"] is True
     assert img_models["gpt-image-1.5"]["detected_mask_edit"] is True
-    assert img_models["dall-e-3"]["supports_mask_edit"] is False
-    assert img_models["dall-e-3"]["detected_mask_edit"] is False
+    assert "dall-e-3" not in img_models
+    t2i_models = {m["model_id"]: m for m in client.get("/api/models?capability=text2image", headers=admin_hdr).get_json()["models"]}
+    assert t2i_models["dall-e-3"]["supports_mask_edit"] is False
+    assert t2i_models["dall-e-3"]["detected_mask_edit"] is False
 
     # Legacy "image2video" typo normalized to "img2video"
     res_vid = client.get("/api/models?capability=img2video", headers=admin_hdr)
@@ -662,15 +665,23 @@ def test_models_api_handles_missing_media_type_and_mask_edit_toggle(client):
     assert "sora-2" in vid_models
     assert vid_models["sora-2"]["media_type"] == "video"
 
-    # Admin manual toggle overrides supports_mask_edit (disable gpt-image-1.5, enable dall-e-3)
+    # v2.6.0: Built-in models keep authoritative profile; custom models support manual capability & brush toggle
     put_res = client.put(
         f"/api/admin/accounts/{acc_id}",
         headers=admin_hdr,
         json={
-            "enabled_models": ["gpt-image-1.5", "dall-e-3"],
+            "enabled_models": ["gpt-image-1.5", "my-custom-editor-v1"],
             "models_catalog": [
-                {"id": "gpt-image-1.5", "name": "GPT Image 1.5", "capabilities": ["text2image", "image_edit"], "supports_mask_edit": False},
-                {"id": "dall-e-3", "name": "DALL-E 3", "capabilities": ["text2image", "image_edit"], "supports_mask_edit": True},
+                {"id": "gpt-image-1.5", "name": "GPT Image 1.5", "capabilities": ["text2image", "image_edit"]},
+                {
+                    "id": "my-custom-editor-v1",
+                    "name": "My Custom Editor",
+                    "is_custom": True,
+                    "media_type": "image",
+                    "capabilities": ["text2image", "image_edit"],
+                    "supports_canvas_edit": True,
+                    "supports_mask_edit": True,
+                },
             ],
         },
     )
@@ -678,5 +689,266 @@ def test_models_api_handles_missing_media_type_and_mask_edit_toggle(client):
     res_img2 = client.get("/api/models?capability=image_edit", headers=admin_hdr)
     assert res_img2.status_code == 200
     img_models2 = {m["model_id"]: m for m in res_img2.get_json()["models"]}
-    assert img_models2["gpt-image-1.5"]["supports_mask_edit"] is False
-    assert img_models2["dall-e-3"]["supports_mask_edit"] is True
+    assert img_models2["gpt-image-1.5"]["supports_mask_edit"] is True
+    assert img_models2["my-custom-editor-v1"]["is_custom"] is True
+    assert img_models2["my-custom-editor-v1"]["supports_mask_edit"] is True
+
+
+# =====================================================================
+# AIVeo3 v2.6.0 Upgrade Regression & Feature Tests
+# =====================================================================
+
+def test_v260_multi_provider_capability_db_and_routing(client):
+    """Verify multi-provider capability DB, Google gemini-nano-banana-3 routing, and Aliyun happywan video routing."""
+    import model_capabilities
+    from adapters.google_adapter import GoogleProviderAdapter as GoogleAdapter
+    from adapters.aliyun_adapter import AliyunBailianAdapter as AliyunAdapter
+
+    # 1. Curated multi-provider capability inference (including relay prefix stripping)
+    nano = model_capabilities.resolve_model_capabilities({"vendor": "google"}, "gemini-nano-banana-3")
+    assert nano["media_type"] == "image"
+    assert "text2image" in nano["capabilities"]
+    assert "image_edit" in nano["capabilities"]
+    assert nano["supports_canvas_edit"] is True
+    assert nano["mask_mode"] == "composite_inpaint"
+    assert "tvc" not in nano["capabilities"]
+    assert "ecommerce" not in nano["capabilities"]
+
+    seedance = model_capabilities.resolve_model_capabilities({"vendor": "openai"}, "bytedance/seedance-1.5-pro")
+    assert seedance["media_type"] == "video"
+    assert "text2video" in seedance["capabilities"]
+    assert "img2video" in seedance["capabilities"]
+
+    kling = model_capabilities.resolve_model_capabilities({"vendor": "openai"}, "kuaishou/kling-v2.1-pro")
+    assert kling["media_type"] == "video"
+    assert 5 in kling["durations"]
+
+    import provider_registry
+    from adapters.base import GenerationRequest
+
+    # 2. Google gemini-nano-banana-3 & omni must use :generateContent, NEVER :predict
+    g_adapter = GoogleAdapter(
+        provider_registry.get_variant("google_gemini_api"),
+        {"api_key": "AIza-test"},
+    )
+    called_urls = []
+    fake_png_b64 = base64.b64encode(_make_png_bytes(64, 64)).decode("ascii")
+
+    def fake_google_post(url, **kwargs):
+        called_urls.append(url)
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [
+                            {"inlineData": {"mimeType": "image/png", "data": fake_png_b64}}
+                        ]
+                    }
+                }
+            ]
+        }
+        return resp
+
+    with patch("adapters.google_adapter.requests.post", side_effect=fake_google_post):
+        out = g_adapter.generate(
+            GenerationRequest(mode="text2image", model_id="gemini-nano-banana-3", prompt="a golden cat"),
+            nano,
+        )
+        assert out.media_type == "image"
+        assert len(called_urls) == 1
+        assert ":generateContent" in called_urls[0]
+        assert ":predict" not in called_urls[0]
+
+    # 3. Aliyun happywan in text2video must hit video-synthesis, NEVER image-synthesis
+    a_adapter = AliyunAdapter(
+        provider_registry.get_variant("aliyun_bailian_cn"),
+        {"api_key": "sk-aliyun-test"},
+    )
+    aliyun_urls = []
+
+    def fake_aliyun_post(url, **kwargs):
+        aliyun_urls.append(url)
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {"output": {"task_id": "task-happywan-1"}}
+        return resp
+
+    def fake_aliyun_get(url, **kwargs):
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {
+            "output": {
+                "task_status": "SUCCEEDED",
+                "video_url": "https://mock.oss/happywan.mp4",
+            }
+        }
+        return resp
+
+    with patch("adapters.aliyun_adapter.requests.post", side_effect=fake_aliyun_post), patch(
+        "adapters.aliyun_adapter.requests.get", side_effect=fake_aliyun_get
+    ), patch(
+        "adapters.aliyun_adapter.download_binary",
+        return_value=(b"\x00\x00\x00\x18ftypmp42", "video/mp4"),
+    ):
+        happywan_meta = model_capabilities.resolve_model_capabilities(
+            {"vendor": "aliyun"}, "happywan-2.1"
+        )
+        v_out = a_adapter.generate(
+            GenerationRequest(mode="text2video", model_id="happywan-2.1", prompt="ocean waves at sunset"),
+            happywan_meta,
+            poll_interval=0,
+        )
+        assert v_out.media_type == "video"
+        assert len(aliyun_urls) == 1
+        assert "video-generation/video-synthesis" in aliyun_urls[0]
+        assert "text2image" not in aliyun_urls[0]
+
+
+def test_v260_guest_readonly_mode_and_strict_403_guard(client):
+    """Guest token can read showcase sessions/portfolio/library, but ALL write APIs return 403."""
+    admin_hdr = _login(client)
+    # Create an admin session so guest has showcase content
+    s_resp = client.post("/api/sessions", headers=admin_hdr, json={"title": "Showcase Session", "mode": "text2image"})
+    assert s_resp.status_code == 201
+    sid = s_resp.get_json()["session"]["id"]
+
+    # Acquire guest token
+    g_resp = client.post("/api/auth/guest")
+    assert g_resp.status_code == 200
+    g_data = g_resp.get_json()
+    assert g_data["user"]["role"] == "guest"
+    guest_hdr = {"Authorization": f"Bearer {g_data['token']}"}
+
+    # Read endpoints succeed
+    me = client.get("/api/auth/me", headers=guest_hdr)
+    assert me.status_code == 200
+    assert me.get_json()["user"]["role"] == "guest"
+    assert "video_decode_mode" in me.get_json().get("general", {})
+
+    sess_list = client.get("/api/sessions", headers=guest_hdr)
+    assert sess_list.status_code == 200
+    assert any(s["id"] == sid for s in sess_list.get_json()["sessions"])
+
+    assert client.get(f"/api/sessions/{sid}", headers=guest_hdr).status_code == 200
+    assert client.get("/api/studio/portfolio", headers=guest_hdr).status_code == 200
+    assert client.get("/api/media/library", headers=guest_hdr).status_code == 200
+
+    # ALL write endpoints MUST return 403
+    assert client.post("/api/sessions", headers=guest_hdr, json={"title": "No"}).status_code == 403
+    assert client.delete(f"/api/sessions/{sid}", headers=guest_hdr).status_code == 403
+    assert client.post("/api/generate", headers=guest_hdr, json={"mode": "text2image", "prompt": "hi"}).status_code == 403
+    assert client.post(
+        "/api/media/upload",
+        headers=guest_hdr,
+        data={"file": (io.BytesIO(_make_png_bytes(32, 32)), "g.png")},
+        content_type="multipart/form-data",
+    ).status_code == 403
+    assert client.get("/api/admin/metrics", headers=guest_hdr).status_code == 403
+
+
+def test_v260_attachment_source_pagination_and_general_settings(client):
+    """Verify attachment uncompressed upload, 15/page server pagination, and general decode mode setting."""
+    admin_hdr = _login(client)
+
+    # Upload 17 attachments to verify 15/page server pagination and asset_source='attachment'
+    png_bytes = _make_png_bytes(128, 128)
+    for i in range(17):
+        up = client.post(
+            "/api/media/upload",
+            headers=admin_hdr,
+            data={"file": (io.BytesIO(png_bytes), f"attach_{i:02d}.png")},
+            content_type="multipart/form-data",
+        )
+        assert up.status_code == 201
+        m = up.get_json()["media"]
+        assert m["asset_source"] == "attachment"
+        assert m["size_bytes"] == len(png_bytes)
+
+    page1 = client.get("/api/admin/media?page=1&page_size=15&asset_source=attachment", headers=admin_hdr).get_json()
+    assert page1["total"] == 17
+    assert page1["page"] == 1
+    assert page1["page_size"] == 15
+    assert page1["total_pages"] == 2
+    assert len(page1["items"]) == 15
+
+    page2 = client.get("/api/admin/media?page=2&page_size=15&asset_source=attachment", headers=admin_hdr).get_json()
+    assert len(page2["items"]) == 2
+
+    # Logs pagination schema
+    logs_p1 = client.get("/api/admin/logs?page=1&page_size=15", headers=admin_hdr).get_json()
+    assert "page" in logs_p1 and "page_size" in logs_p1 and "total_pages" in logs_p1
+
+    # General settings: video_decode_mode toggle
+    put_gen = client.put(
+        "/api/admin/settings/general",
+        headers=admin_hdr,
+        json={"site_title": "AIVeo3 Studio", "video_decode_mode": "software"},
+    )
+    assert put_gen.status_code == 200
+    assert put_gen.get_json().get("ok") is True
+    me = client.get("/api/auth/me", headers=admin_hdr).get_json()
+    assert me["general"]["video_decode_mode"] == "software"
+
+
+def test_v260_hls_512k_fmp4_transcoding_and_streaming(client, tmp_path):
+    """Verify real FFmpeg 512 Kbps fMP4 HLS transcoding keeps original intact and serves playlist + segments."""
+    import shutil
+    import subprocess
+    from services import media_service
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed in test environment")
+
+    admin_hdr = _login(client)
+    # Synthesize a 4-second 720p test MP4 video with audio
+    sample_mp4 = tmp_path / "sample.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=24",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
+            "-t", "4",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-b:v", "1800k",
+            "-c:a", "aac", "-b:a", "128k",
+            str(sample_mp4),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    raw_bytes = sample_mp4.read_bytes()
+    up = client.post(
+        "/api/media/upload",
+        headers=admin_hdr,
+        data={"file": (io.BytesIO(raw_bytes), "clip_720p.mp4")},
+        content_type="multipart/form-data",
+    )
+    assert up.status_code == 201
+    media = up.get_json()["media"]
+    mid = media["id"]
+
+    # Original file must remain byte-for-byte untouched
+    orig_resp = client.get(media["file_url"], headers=admin_hdr)
+    assert orig_resp.status_code == 200
+    assert orig_resp.data == raw_bytes
+
+    # Request HLS playlist (triggers on-demand 512 Kbps fMP4 transcode if not yet finished)
+    pl_resp = client.get(f"/api/media/{mid}/hls/index.m3u8", headers=admin_hdr)
+    assert pl_resp.status_code == 200
+    pl_text = pl_resp.data.decode("utf-8")
+    assert "#EXTM3U" in pl_text
+    assert "init.mp4" in pl_text
+
+    # Fetch init.mp4 and first m4s segment
+    init_resp = client.get(f"/api/media/{mid}/hls/init.mp4", headers=admin_hdr)
+    assert init_resp.status_code == 200
+    assert len(init_resp.data) > 100
+
+    seg_lines = [ln.strip() for ln in pl_text.splitlines() if ln.strip() and not ln.startswith("#")]
+    assert len(seg_lines) >= 2
+    seg_resp = client.get(f"/api/media/{mid}/hls/{seg_lines[0]}", headers=admin_hdr)
+    assert seg_resp.status_code == 200
+    assert len(seg_resp.data) > 100
