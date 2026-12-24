@@ -428,10 +428,9 @@
 
     await refreshSupportedCapabilities(false);
     if (state.supportedCapsLoaded && state.supportedCaps.size > 0 && !isCapabilitySupported(state.mode)) {
-      const firstAvail = getFirstSupportedMode(state.group) || getFirstSupportedMode("video") || getFirstSupportedMode("image");
-      if (firstAvail) {
-        state.mode = firstAvail;
-        state.group = groupForMode(firstAvail);
+      const firstInGroup = getFirstSupportedMode(state.group);
+      if (firstInGroup) {
+        state.mode = firstInGroup;
       }
     }
 
@@ -1616,16 +1615,10 @@
   }
 
   function renderCapabilityGroups() {
-    const hasAnyConfigured = state.supportedCapsLoaded && state.supportedCaps.size > 0;
     document.querySelectorAll("#cap-group-tabs .domain-rail-btn").forEach((btn) => {
       const grp = btn.dataset.group;
+      btn.classList.remove("hidden");
       btn.classList.toggle("active", grp === state.group);
-      if (hasAnyConfigured && CAP_GROUPS[grp]) {
-        const grpHasModels = CAP_GROUPS[grp].some((c) => state.supportedCaps.has(c));
-        btn.classList.toggle("hidden", !grpHasModels);
-      } else {
-        btn.classList.remove("hidden");
-      }
     });
     const meta = getModeBadgeMeta(state.mode);
     const subIco = document.getElementById("composer-submode-icon");
@@ -2176,6 +2169,35 @@
         return;
       }
       payload.reference_media_ids.push(state.uploadedAssets.first_frame.id);
+    } else if (state.mode === "first_last_frame") {
+      if (!state.uploadedAssets.ref_image_1?.id || !state.uploadedAssets.last_frame_media_id?.id) {
+        toast("请先上传首帧和尾帧图片", true);
+        return;
+      }
+      payload.reference_media_ids.push(state.uploadedAssets.ref_image_1.id);
+      payload.last_frame_media_id = state.uploadedAssets.last_frame_media_id.id;
+    } else if (state.mode === "ref2video") {
+      if (state.uploadedAssets.ref_image_1?.id) {
+        payload.reference_media_ids.push(state.uploadedAssets.ref_image_1.id);
+      }
+      if (state.uploadedAssets.source_media_id?.id) {
+        payload.source_media_id = state.uploadedAssets.source_media_id.id;
+      }
+    } else if (state.mode === "video_extend") {
+      if (!state.uploadedAssets.source_media_id?.id) {
+        toast("请先上传待续写的源视频", true);
+        return;
+      }
+      payload.source_media_id = state.uploadedAssets.source_media_id.id;
+    } else if (state.mode === "ref2image") {
+      if (!state.uploadedAssets.ref_image_1?.id) {
+        toast("请先上传主参考图", true);
+        return;
+      }
+      payload.reference_media_ids.push(state.uploadedAssets.ref_image_1.id);
+      if (state.uploadedAssets.extra_ref_image?.id) {
+        payload.reference_media_ids.push(state.uploadedAssets.extra_ref_image.id);
+      }
     }
 
     // Merge all multi-reference images uploaded via studio-v262.js
