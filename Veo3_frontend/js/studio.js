@@ -1,7 +1,7 @@
-/* AIVeo3 Creative Studio v2.5.0 — Viewport-Pinned Composer, Visual Creative Templates, Aspect-Accurate Waterfall & Bespoke SVG Icons */
+/* AIVeo3 Creative Studio v2.6.0 — 2x3 Model Cards, @ Mention Assets, Dual-Mode Canvas Edit, HLS.js Player & Race-Safe Switching */
 
 (function () {
-  const { request, cachedRequest, getCached, invalidateCache, uploadFile, toast, mediaUrlWithAuth } = window.AIVeo3API;
+  const { request, cachedRequest, getCached, invalidateCache, uploadFile, toast, mediaUrlWithAuth, requireNonGuest } = window.AIVeo3API;
 
   function ico(name, cls = "") {
     return window.AIVeo3Icons ? window.AIVeo3Icons.svg(name, cls) : "";
@@ -308,6 +308,7 @@
     models: [],
     modelsLoading: false,
     modelsReqSeq: 0,
+    modelsAbort: null,
     sessions: [],
     activeSessionId: null,
     activeSession: null,
@@ -334,6 +335,14 @@
     selectedPalette: null,
     paletteTab: "all",
     customPalettes: [],
+    // @ Mention assets state
+    mentionedMedia: [],
+    mentionLibrary: [],
+    mentionOpen: false,
+    mentionStartIdx: -1,
+    mentionQuery: "",
+    // Dual-mode canvas edit state
+    compositeInpaintActive: false,
   };
 
   function esc(str) {
@@ -399,7 +408,7 @@
 
     try {
       await loadSessions();
-      if (!state.activeSessionId) {
+      if (!state.activeSessionId && !window.AIVeo3Main?.isGuest?.()) {
         await createNewSession();
       }
     } catch (e) {
@@ -435,7 +444,13 @@
   }
 
   function closeComposerPopovers(exceptId = "") {
-    const ids = ["composer-submode-popover", "composer-settings-popover", "palette-popover"];
+    const ids = [
+      "composer-submode-popover",
+      "composer-settings-popover",
+      "palette-popover",
+      "composer-model-popover",
+      "at-mention-popover",
+    ];
     ids.forEach((id) => {
       if (id === exceptId) return;
       document.getElementById(id)?.classList.add("hidden");
@@ -444,11 +459,18 @@
       document.getElementById("composer-settings-backdrop")?.classList.add("hidden");
       document.getElementById("composer-settings-btn")?.setAttribute("aria-expanded", "false");
     }
+    if (exceptId !== "composer-model-popover") {
+      document.getElementById("composer-model-backdrop")?.classList.add("hidden");
+      document.getElementById("composer-model-btn")?.setAttribute("aria-expanded", "false");
+    }
     if (exceptId !== "palette-popover") {
       document.getElementById("palette-backdrop")?.classList.add("hidden");
     }
     if (exceptId !== "composer-submode-popover") {
       document.getElementById("composer-submode-btn")?.setAttribute("aria-expanded", "false");
+    }
+    if (exceptId !== "at-mention-popover") {
+      state.mentionOpen = false;
     }
   }
 
@@ -700,6 +722,36 @@
       };
     }
 
+    // 2x3 Model Card Popover trigger
+    const modBtn = document.getElementById("composer-model-btn");
+    if (modBtn) {
+      modBtn.onclick = (e) => {
+        e.stopPropagation();
+        const pop = document.getElementById("composer-model-popover");
+        const bd = document.getElementById("composer-model-backdrop");
+        const isOpen = pop && !pop.classList.contains("hidden");
+        closeComposerPopovers(isOpen ? "" : "composer-model-popover");
+        if (!isOpen && pop) {
+          renderModelCardPopover();
+          if (isMobileViewport() && bd) bd.classList.remove("hidden");
+          positionFloatingPopover(modBtn, pop, true);
+          pop.classList.remove("hidden");
+          modBtn.setAttribute("aria-expanded", "true");
+        }
+      };
+    }
+    document.getElementById("composer-model-close")?.addEventListener("click", () => closeComposerPopovers());
+    document.getElementById("composer-model-backdrop")?.addEventListener("click", () => closeComposerPopovers());
+
+    // @ Mention search input
+    const atSearch = document.getElementById("at-mention-search");
+    if (atSearch) {
+      atSearch.oninput = () => {
+        state.mentionQuery = atSearch.value.trim();
+        renderAtMentionList();
+      };
+    }
+
     // Consolidated Settings popover trigger
     const setBtn = document.getElementById("composer-settings-btn");
     if (setBtn) {
@@ -793,7 +845,9 @@
     document.addEventListener("click", (e) => {
       if (
         e.target.closest &&
-        e.target.closest("#composer-submode-popover, #composer-settings-popover, #palette-popover, #composer-submode-btn, #composer-settings-btn, #composer-palette-btn")
+        e.target.closest(
+          "#composer-submode-popover, #composer-settings-popover, #palette-popover, #composer-model-popover, #at-mention-popover, #composer-submode-btn, #composer-settings-btn, #composer-palette-btn, #composer-model-btn"
+        )
       ) {
         return;
       }
@@ -865,53 +919,73 @@
     }
   }
 
+  function computeRatioIconDims(ratioId) {
+    const found = ASPECT_RATIOS_ALL.find((r) => r.id === ratioId);
+    if (found) return { w: found.w, h: found.h };
+    const m = String(ratioId || "").match(/(\d+(?:\.\d+)?)\s*[:/]\s*(\d+(?:\.\d+)?)/);
+    if (!m) return { w: 16, h: 16 };
+    const rw = parseFloat(m[1]) || 1;
+    const rh = parseFloat(m[2]) || 1;
+    if (rw >= rh) return { w: 20, h: Math.max(10, Math.round((20 * rh) / rw)) };
+    return { w: Math.max(10, Math.round((20 * rw) / rh)), h: 20 };
+  }
+
+  function getModelConstrainedParams() {
+    const m = state.mode;
+    const curModel = getSelectedModelObject();
+    const isVideo = m === "text2video" || m === "img2video" || m === "video_edit" || m === "tvc";
+
+    let ratioIds = m === "tvc" || m === "video_edit" ? ["16:9", "9:16"] : ASPECT_RATIOS_ALL.map((r) => r.id);
+    if (curModel && Array.isArray(curModel.aspect_ratios) && curModel.aspect_ratios.length) {
+      ratioIds = curModel.aspect_ratios.slice();
+    }
+    const ratios = ratioIds.map((id) => {
+      const dims = computeRatioIconDims(id);
+      return { id, label: id, w: dims.w, h: dims.h };
+    });
+
+    let durations = VIDEO_DURATIONS.slice();
+    if (curModel && Array.isArray(curModel.durations) && curModel.durations.length) {
+      durations = curModel.durations.map((d) => parseInt(d, 10)).filter((d) => Number.isFinite(d) && d > 0);
+      if (!durations.length) durations = VIDEO_DURATIONS.slice();
+    }
+
+    const supportsNeg = curModel ? curModel.supports_negative_prompt !== false : m === "text2image";
+    const showNeg = supportsNeg && (m === "text2image" || m === "image_edit" || m === "text2video");
+
+    return { isVideo, ratios, durations, showNeg, curModel };
+  }
+
+  function syncStateToModelConstraints() {
+    const { isVideo, ratios, durations } = getModelConstrainedParams();
+    if (state.mode !== "ecommerce" && ratios.length && !ratios.some((r) => r.id === state.aspectRatio)) {
+      state.aspectRatio = ratios[0].id;
+    }
+    if (isVideo && durations.length && !durations.includes(state.durationSec)) {
+      state.durationSec = durations[0];
+    }
+    updateSettingsSummaryPill();
+  }
+
   function renderSettingsPopover() {
     const body = document.getElementById("composer-settings-body");
     const sub = document.getElementById("settings-popover-sub");
     if (!body) return;
 
     const m = state.mode;
-    const isVideo = m === "text2video" || m === "img2video" || m === "video_edit" || m === "tvc";
-    const ratios = m === "tvc" || m === "video_edit"
-      ? ASPECT_RATIOS_ALL.filter((r) => r.id === "16:9" || r.id === "9:16")
-      : ASPECT_RATIOS_ALL;
+    const { isVideo, ratios, durations, showNeg, curModel } = getModelConstrainedParams();
 
-    if (m !== "ecommerce" && !ratios.some((r) => r.id === state.aspectRatio)) {
+    if (m !== "ecommerce" && ratios.length && !ratios.some((r) => r.id === state.aspectRatio)) {
       state.aspectRatio = ratios[0].id;
+    }
+    if (isVideo && durations.length && !durations.includes(state.durationSec)) {
+      state.durationSec = durations[0];
     }
 
     if (sub) {
       const lbl = state.selectedTemplate ? state.selectedTemplate.name : (MODE_LABELS[m] || m);
-      sub.textContent = `${lbl} · 参数配置`;
+      sub.textContent = curModel ? `${lbl} · ${curModel.model_name}` : `${lbl} · 参数配置`;
     }
-
-    const sel = document.getElementById("model-select");
-    const currentModelVal = sel ? sel.value : "";
-
-    // Mobile-only model picker cards (desktop uses single top-strip selector)
-    const modelSectionHtml = `
-      <div class="settings-section mobile-only-block">
-        <div class="settings-section-label">创作模型</div>
-        <div class="settings-model-cards">
-          ${
-            state.models.length
-              ? state.models
-                  .map((mod) => {
-                    const val = `${mod.account_id}::${mod.model_id}`;
-                    const active = val === currentModelVal;
-                    return `
-                      <button type="button" class="settings-model-card${active ? " active" : ""}" data-set-model="${esc(val)}">
-                        <div class="smc-name">${esc(mod.model_name)}</div>
-                        <div class="smc-sub">${esc(mod.account_name)}</div>
-                      </button>
-                    `;
-                  })
-                  .join("")
-              : `<div class="muted-text" style="padding:8px 0;">暂无支持当前模式的已配置模型</div>`
-          }
-        </div>
-      </div>
-    `;
 
     const markets = state.presets?.ecommerce?.markets || [];
     const marketSectionHtml =
@@ -941,9 +1015,9 @@
               ${ratios
                 .map(
                   (r) => `
-                  <button type="button" class="ratio-chip${state.aspectRatio === r.id ? " active" : ""}" data-ratio="${r.id}">
+                  <button type="button" class="ratio-chip${state.aspectRatio === r.id ? " active" : ""}" data-ratio="${esc(r.id)}">
                     <span class="ratio-frame-ico" style="width:${r.w}px;height:${r.h}px;"></span>
-                    <span class="ratio-chip-txt">${r.label}</span>
+                    <span class="ratio-chip-txt">${esc(r.label)}</span>
                   </button>
                 `
                 )
@@ -960,37 +1034,26 @@
             <span class="mono-num settings-val-badge">${state.durationSec}s</span>
           </div>
           <div class="duration-pills">
-            ${VIDEO_DURATIONS.map(
-              (d) => `<button type="button" class="duration-pill${state.durationSec === d ? " active" : ""}" data-dur="${d}">${d}s</button>`
-            ).join("")}
+            ${durations
+              .map(
+                (d) => `<button type="button" class="duration-pill${state.durationSec === d ? " active" : ""}" data-dur="${d}">${d}s</button>`
+              )
+              .join("")}
           </div>
         </div>
       `
       : "";
 
-    const negSectionHtml =
-      m === "text2image"
-        ? `
+    const negSectionHtml = showNeg
+      ? `
           <div class="settings-section">
             <div class="settings-section-label">反向提示词（可选）</div>
             <input type="text" id="settings-neg-input" class="glass-input" value="${esc(state.negativePrompt)}" placeholder="例：模糊、低清晰度、水印、畸形手指" />
           </div>
         `
-        : "";
+      : "";
 
-    body.innerHTML = `${modelSectionHtml}${marketSectionHtml}${ratioSectionHtml}${durationSectionHtml}${negSectionHtml}`;
-
-    body.querySelectorAll("[data-set-model]").forEach((btn) => {
-      btn.onclick = () => {
-        if (sel) {
-          sel.value = btn.dataset.setModel;
-          if (window.AIVeo3UI) window.AIVeo3UI.syncSelect(sel);
-          sel.dispatchEvent(new Event("change", { bubbles: true }));
-        }
-        body.querySelectorAll("[data-set-model]").forEach((b) => b.classList.toggle("active", b === btn));
-        updateBrushSupportBanner();
-      };
-    });
+    body.innerHTML = `${marketSectionHtml}${ratioSectionHtml}${durationSectionHtml}${negSectionHtml}`;
 
     body.querySelectorAll("[data-market-id]").forEach((btn) => {
       btn.onclick = () => {
@@ -1300,10 +1363,162 @@
     ta.dataset.enterBound = "1";
     ta.addEventListener("keydown", (e) => {
       if (e.isComposing || e.keyCode === 229) return;
+      if (state.mentionOpen && e.key === "Escape") {
+        e.preventDefault();
+        closeComposerPopovers();
+        return;
+      }
       if (e.key === "Enter" && !e.shiftKey) {
+        if (state.mentionOpen) {
+          const firstItem = document.querySelector("#at-mention-body .at-mention-item");
+          if (firstItem) {
+            e.preventDefault();
+            firstItem.click();
+            return;
+          }
+        }
         e.preventDefault();
         document.getElementById("studio-form")?.requestSubmit();
       }
+    });
+    ta.addEventListener("input", () => handlePromptMentionInput(ta));
+  }
+
+  async function openAtMentionPopover(anchorEl, query) {
+    const pop = document.getElementById("at-mention-popover");
+    const searchEl = document.getElementById("at-mention-search");
+    if (!pop) return;
+    state.mentionOpen = true;
+    state.mentionQuery = query || "";
+    if (searchEl && searchEl.value !== state.mentionQuery) {
+      searchEl.value = state.mentionQuery;
+    }
+    renderAtMentionList();
+    positionFloatingPopover(anchorEl, pop, false);
+    pop.classList.remove("hidden");
+
+    if (!state.mentionLibrary.length) {
+      try {
+        const res = await cachedRequest("/api/media/library?limit=60", { ttlMs: 30000 });
+        state.mentionLibrary = res.items || [];
+        if (state.mentionOpen) renderAtMentionList();
+      } catch (_e) {}
+    }
+  }
+
+  function handlePromptMentionInput(ta) {
+    const pos = ta.selectionStart || 0;
+    const before = ta.value.slice(0, pos);
+    const match = before.match(/(?:^|\s)@([^\s@]{0,24})$/);
+    if (!match) {
+      if (state.mentionOpen) {
+        document.getElementById("at-mention-popover")?.classList.add("hidden");
+        state.mentionOpen = false;
+      }
+      return;
+    }
+    state.mentionStartIdx = pos - match[1].length - 1;
+    openAtMentionPopover(ta, match[1]);
+  }
+
+  function getMentionPrefix(media) {
+    if (media.media_type === "video") return "视频";
+    if (media.media_type === "audio") return "音频";
+    return "图";
+  }
+
+  function addMentionedMedia(media) {
+    const ta = document.querySelector('#studio-form textarea[name="prompt"]');
+    let existingIdx = state.mentionedMedia.findIndex((m) => m.id === media.id);
+    if (existingIdx < 0) {
+      const idx = state.mentionedMedia.length + 1;
+      const prefix = getMentionPrefix(media);
+      const refTag = `@${prefix}${idx}`;
+      state.mentionedMedia.push({ ...media, refTag, refIndex: idx });
+      existingIdx = state.mentionedMedia.length - 1;
+    }
+    const item = state.mentionedMedia[existingIdx];
+    if (ta) {
+      const pos = ta.selectionStart || ta.value.length;
+      const start = state.mentionStartIdx >= 0 ? state.mentionStartIdx : pos;
+      const before = ta.value.slice(0, start);
+      const after = ta.value.slice(pos);
+      const insert = `${item.refTag} `;
+      ta.value = `${before}${insert}${after}`;
+      const nextPos = before.length + insert.length;
+      ta.setSelectionRange(nextPos, nextPos);
+      ta.focus();
+    }
+    state.mentionOpen = false;
+    state.mentionStartIdx = -1;
+    document.getElementById("at-mention-popover")?.classList.add("hidden");
+    renderMediaStripForMode();
+  }
+
+  function renderAtMentionList() {
+    const body = document.getElementById("at-mention-body");
+    if (!body) return;
+    const q = (state.mentionQuery || "").toLowerCase();
+
+    const poolMap = new Map();
+    Object.values(state.uploadedAssets || {}).forEach((m) => {
+      if (m && m.id) poolMap.set(m.id, { ...m, _inComposer: true });
+    });
+    (state.mentionLibrary || []).forEach((m) => {
+      if (m && m.id && !poolMap.has(m.id)) poolMap.set(m.id, m);
+    });
+    const allItems = Array.from(poolMap.values()).filter((m) => {
+      if (!q) return true;
+      return `${m.filename || ""} ${m.media_type || ""} ${m.asset_source || ""}`.toLowerCase().includes(q);
+    });
+
+    const alreadyIds = new Set(state.mentionedMedia.map((m) => m.id));
+    const cited = state.mentionedMedia.filter((m) => !q || `${m.filename || ""} ${m.refTag}`.toLowerCase().includes(q));
+    const images = allItems.filter((m) => !alreadyIds.has(m.id) && m.media_type === "image");
+    const videos = allItems.filter((m) => !alreadyIds.has(m.id) && m.media_type === "video");
+    const others = allItems.filter((m) => !alreadyIds.has(m.id) && m.media_type !== "image" && m.media_type !== "video");
+
+    const renderRow = (m, badgeText = "") => {
+      const thumb = m.thumb_url || m.file_url;
+      return `
+        <button type="button" class="at-mention-item" data-mention-id="${esc(m.id)}">
+          <span class="at-mention-thumb">
+            ${thumb ? `<img src="${mediaUrlWithAuth(thumb)}" alt="" loading="lazy" />` : ico(m.media_type === "video" ? "video" : "image", "ui-ico-xs")}
+          </span>
+          <span class="at-mention-copy">
+            <span class="at-mention-name">${esc(m.filename || m.id.slice(0, 8))}</span>
+            <span class="at-mention-sub">${esc(m.asset_source === "attachment" ? "上传附件" : m.media_type === "video" ? "视频作品" : "图片作品")}</span>
+          </span>
+          ${badgeText ? `<span class="at-mention-badge">${esc(badgeText)}</span>` : ""}
+        </button>
+      `;
+    };
+
+    const sections = [];
+    if (cited.length) {
+      sections.push(`<div class="at-mention-group-label">已引用</div>${cited.map((m) => renderRow(m, m.refTag)).join("")}`);
+    }
+    if (images.length) {
+      sections.push(`<div class="at-mention-group-label">素材引用 · 图片</div>${images.slice(0, 12).map((m) => renderRow(m)).join("")}`);
+    }
+    if (videos.length) {
+      sections.push(`<div class="at-mention-group-label">素材引用 · 视频</div>${videos.slice(0, 8).map((m) => renderRow(m)).join("")}`);
+    }
+    if (others.length) {
+      sections.push(`<div class="at-mention-group-label">其他附件</div>${others.slice(0, 6).map((m) => renderRow(m)).join("")}`);
+    }
+
+    body.innerHTML = sections.length
+      ? sections.join("")
+      : `<div class="muted-text" style="padding:18px 12px;text-align:center;font-size:12px;">暂无可引用的素材，先上传或生成作品后即可使用 @ 引用</div>`;
+
+    body.querySelectorAll("[data-mention-id]").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const mid = btn.dataset.mentionId;
+        const found = poolMap.get(mid) || state.mentionedMedia.find((x) => x.id === mid);
+        if (found) addMentionedMedia(found);
+      };
     });
   }
 
@@ -1373,6 +1588,73 @@
     if (subLbl) subLbl.textContent = MODE_LABELS[state.mode] || state.mode;
   }
 
+  function updateModelTriggerLabel(loading = false) {
+    const lbl = document.getElementById("composer-model-label");
+    if (!lbl) return;
+    if (loading) {
+      lbl.textContent = "加载模型...";
+      return;
+    }
+    const cur = getSelectedModelObject();
+    if (cur) {
+      lbl.textContent = cur.model_name || cur.model_id;
+      lbl.title = `${cur.model_name} · ${cur.account_name}`;
+    } else {
+      lbl.textContent = "暂无可用模型";
+      lbl.title = "";
+    }
+  }
+
+  function renderModelCardPopover() {
+    const grid = document.getElementById("composer-model-grid");
+    const sub = document.getElementById("model-popover-sub");
+    if (!grid) return;
+    const sel = document.getElementById("model-select");
+    const curVal = sel ? sel.value : "";
+    if (sub) {
+      sub.textContent = `${MODE_LABELS[state.mode] || state.mode} · 共 ${state.models.length} 个可用模型`;
+    }
+    if (!state.models.length) {
+      grid.innerHTML = `<div class="muted-text" style="grid-column:1/-1;padding:24px 12px;text-align:center;">当前模式暂无可用模型，请前往管理后台配置服务商</div>`;
+      return;
+    }
+    grid.innerHTML = state.models
+      .map((mod) => {
+        const val = `${mod.account_id}::${mod.model_id}`;
+        const active = val === curVal;
+        const providerTag = mod.account_name || mod.provider_type || "";
+        const ratiosHint = Array.isArray(mod.aspect_ratios) && mod.aspect_ratios.length
+          ? mod.aspect_ratios.slice(0, 3).join("/")
+          : "";
+        return `
+          <button type="button" class="model-card-tile${active ? " active" : ""}" data-pick-model="${esc(val)}">
+            <div class="mct-top">
+              <span class="mct-name" title="${esc(mod.model_name)}">${esc(mod.model_name)}</span>
+              ${active ? `<span class="mct-check">${ico("check", "ui-ico-xs")}</span>` : ""}
+            </div>
+            <div class="mct-meta">
+              <span class="mct-provider">${esc(providerTag)}</span>
+              ${ratiosHint ? `<span class="mct-spec mono-num">${esc(ratiosHint)}</span>` : ""}
+            </div>
+          </button>
+        `;
+      })
+      .join("");
+
+    grid.querySelectorAll("[data-pick-model]").forEach((btn) => {
+      btn.onclick = () => {
+        if (sel) {
+          sel.value = btn.dataset.pickModel;
+          sel.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        updateModelTriggerLabel(false);
+        syncStateToModelConstraints();
+        updateBrushSupportBanner();
+        closeComposerPopovers();
+      };
+    });
+  }
+
   function applyModelsToSelect(models) {
     state.models = models || [];
     const sel = document.getElementById("model-select");
@@ -1407,9 +1689,18 @@
         sel.appendChild(opt);
       });
     }
-    if (window.AIVeo3UI) window.AIVeo3UI.syncSelect(sel);
-    sel.onchange = () => updateBrushSupportBanner();
+    sel.onchange = () => {
+      updateModelTriggerLabel(false);
+      syncStateToModelConstraints();
+      updateBrushSupportBanner();
+    };
+    updateModelTriggerLabel(false);
+    syncStateToModelConstraints();
     updateBrushSupportBanner();
+    const modPop = document.getElementById("composer-model-popover");
+    if (modPop && !modPop.classList.contains("hidden")) {
+      renderModelCardPopover();
+    }
   }
 
   async function switchMode(mode, opts = {}) {
@@ -1421,6 +1712,8 @@
     }
     if (!opts.preserveAssets) {
       state.uploadedAssets = {};
+      state.mentionedMedia = [];
+      state.compositeInpaintActive = false;
     }
     if (mode !== "video_edit" && mode !== "image_edit") {
       state.editTargetMedia = null;
@@ -1435,23 +1728,30 @@
 
     renderModeFormFields();
     updateSettingsSummaryPill();
-    if (window.AIVeo3UI) {
-      window.AIVeo3UI.upgradeSelects(document.getElementById("morph-composer"));
-    }
     bindExpandedTextareaKeydown();
     syncComposerClearance();
 
-    // Instant SWR model load
-    await loadModelsForCapability(mode);
+    // Race-safe SWR model load
+    await loadModelsForCapability(mode, !!opts.forceModels);
   }
 
-  async function loadModelsForCapability(capability) {
+  async function loadModelsForCapability(capability, force = false) {
+    if (state.modelsAbort) {
+      try { state.modelsAbort.abort(); } catch (_e) {}
+    }
+    const ctrl = new AbortController();
+    state.modelsAbort = ctrl;
     const seq = ++state.modelsReqSeq;
     const path = `/api/models?capability=${encodeURIComponent(capability)}`;
-    const cached = getCached(path, 120000);
+
+    if (force) {
+      invalidateCache("/api/models");
+    }
+
+    const cached = !force ? getCached(path, 120000) : null;
     if (cached) {
       applyModelsToSelect(cached.models || []);
-      request(path)
+      request(path, { signal: ctrl.signal })
         .then((fresh) => {
           if (seq !== state.modelsReqSeq || state.mode !== capability) return;
           if (JSON.stringify(fresh.models || []) !== JSON.stringify(state.models)) {
@@ -1462,20 +1762,23 @@
       return;
     }
 
-    const sel = document.getElementById("model-select");
-    if (sel) {
-      sel.innerHTML = `<option value="">加载模型中...</option>`;
-      if (window.AIVeo3UI) window.AIVeo3UI.syncSelect(sel);
-    }
+    updateModelTriggerLabel(true);
     try {
-      const res = await request(path);
+      const res = await request(path, { signal: ctrl.signal });
       if (seq !== state.modelsReqSeq || state.mode !== capability) return;
       applyModelsToSelect(res.models || []);
     } catch (err) {
-      if (seq !== state.modelsReqSeq) return;
+      if (err && err.name === "AbortError") return;
+      if (seq !== state.modelsReqSeq || state.mode !== capability) return;
       applyModelsToSelect([]);
       toast(err.message || "加载模型列表失败", true);
     }
+  }
+
+  async function refreshModels(force = true) {
+    if (force) invalidateCache("/api/models");
+    await loadModelsForCapability(state.mode, force);
+    prewarmModelsCache();
   }
 
   /* Compact Visual Media Slot Chip (rendered inside #composer-media-strip) */
@@ -1511,6 +1814,10 @@
       inp.onchange = async (e) => {
         const file = e.target.files[0];
         if (!file) return;
+        if (!requireNonGuest("上传参考素材")) {
+          e.target.value = "";
+          return;
+        }
         const key = inp.dataset.uploadKey;
         const nameEl = document.getElementById(`fname-${key}`);
         if (nameEl) nameEl.textContent = "上传中...";
@@ -1597,7 +1904,35 @@
         renderMediaSlotChip("model_image_id", "模特参考", false, "image/*") +
         renderMediaSlotChip("composition_ref_id", "构图参考", false, "image/*");
     } else {
-      strip.innerHTML = `<span class="composer-strip-tip muted-text">Enter 发送 · Shift+Enter 换行</span>`;
+      strip.innerHTML = `<span class="composer-strip-tip muted-text">输入 @ 引用历史素材 · Enter 发送 · Shift+Enter 换行</span>`;
+    }
+
+    // Append numbered @ mention thumbnail chips (image_b339ba.png spec)
+    if (state.mentionedMedia.length) {
+      const mentionChipsHtml = state.mentionedMedia
+        .map((mm, idx) => {
+          const thumb = mm.thumb_url || mm.file_url;
+          return `
+            <div class="mention-thumb-chip" title="${esc(mm.refTag)} · ${esc(mm.filename || "")}">
+              <span class="mention-chip-idx">${idx + 1}</span>
+              ${thumb ? `<img src="${mediaUrlWithAuth(thumb)}" alt="${esc(mm.refTag)}" />` : ""}
+              <span class="mention-chip-tag">${esc(mm.refTag)}</span>
+              <button type="button" class="mention-chip-remove" data-rm-mention="${esc(mm.id)}" aria-label="移除引用">${ico("close", "ui-ico-xs")}</button>
+            </div>
+          `;
+        })
+        .join("");
+      const tipEl = strip.querySelector(".composer-strip-tip");
+      if (tipEl) tipEl.remove();
+      strip.insertAdjacentHTML("beforeend", mentionChipsHtml);
+      strip.querySelectorAll("[data-rm-mention]").forEach((btn) => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          const rmId = btn.dataset.rmMention;
+          state.mentionedMedia = state.mentionedMedia.filter((x) => x.id !== rmId);
+          renderMediaStripForMode();
+        };
+      });
     }
 
     bindUploadInputs();
@@ -1706,6 +2041,7 @@
 
   async function handleGenerateSubmit(e) {
     e.preventDefault();
+    if (!requireNonGuest("发起 AI 创作生成")) return;
     const selVal = document.getElementById("model-select").value;
     if (!selVal || !selVal.includes("::")) {
       toast("请先选择可用模型", true);
@@ -1757,15 +2093,25 @@
         forbidden_elements: fd.get("forbidden_elements") || "",
       };
     } else if (state.mode === "video_edit") {
-      payload.source_media_id = state.uploadedAssets.source_media_id?.id || "";
-      payload.last_frame_media_id = state.uploadedAssets.last_frame_media_id?.id || null;
-      if (state.uploadedAssets.mask_media_id?.id) {
-        payload.mask_media_id = state.uploadedAssets.mask_media_id.id;
+      if (state.compositeInpaintActive && state.uploadedAssets.composite_source_media_id?.id) {
+        payload.source_media_id = state.uploadedAssets.composite_source_media_id.id;
+        payload.composite_inpaint = true;
+      } else {
+        payload.source_media_id = state.uploadedAssets.source_media_id?.id || "";
+        if (state.uploadedAssets.mask_media_id?.id) {
+          payload.mask_media_id = state.uploadedAssets.mask_media_id.id;
+        }
       }
+      payload.last_frame_media_id = state.uploadedAssets.last_frame_media_id?.id || null;
     } else if (state.mode === "image_edit") {
-      payload.source_media_id = state.uploadedAssets.source_media_id?.id || "";
-      if (state.uploadedAssets.mask_media_id?.id) {
-        payload.mask_media_id = state.uploadedAssets.mask_media_id.id;
+      if (state.compositeInpaintActive && state.uploadedAssets.composite_source_media_id?.id) {
+        payload.source_media_id = state.uploadedAssets.composite_source_media_id.id;
+        payload.composite_inpaint = true;
+      } else {
+        payload.source_media_id = state.uploadedAssets.source_media_id?.id || "";
+        if (state.uploadedAssets.mask_media_id?.id) {
+          payload.mask_media_id = state.uploadedAssets.mask_media_id.id;
+        }
       }
       if (state.uploadedAssets.extra_ref_image?.id) {
         payload.reference_media_ids.push(state.uploadedAssets.extra_ref_image.id);
@@ -1776,6 +2122,19 @@
         return;
       }
       payload.reference_media_ids.push(state.uploadedAssets.first_frame.id);
+    }
+
+    if (state.mentionedMedia.length) {
+      payload.mentioned_media = state.mentionedMedia.map((m, idx) => ({
+        media_id: m.id,
+        ref_tag: m.refTag,
+        index: idx + 1,
+      }));
+      state.mentionedMedia.forEach((m) => {
+        if (!payload.reference_media_ids.includes(m.id)) {
+          payload.reference_media_ids.push(m.id);
+        }
+      });
     }
 
     await submitPayload(payload);
@@ -1792,6 +2151,11 @@
       if (ta) ta.value = "";
       const qi = document.getElementById("composer-quick-input");
       if (qi) qi.value = "";
+      state.mentionedMedia = [];
+      state.compositeInpaintActive = false;
+      delete state.uploadedAssets.composite_source_media_id;
+      delete state.uploadedAssets.mask_media_id;
+      renderMediaStripForMode();
       if (state.mode !== "tvc" && state.mode !== "ecommerce") {
         collapseComposer();
       }
@@ -1841,6 +2205,7 @@
   }
 
   async function createNewSession() {
+    if (!requireNonGuest("创建新会话")) return;
     if (state.creatingSession) return;
     state.creatingSession = true;
     try {
@@ -1877,6 +2242,7 @@
   }
 
   async function deleteSessionById(sess) {
+    if (!requireNonGuest("删除会话")) return;
     if (!confirm(`确认删除会话「${sess.title}」？`)) return;
     await request(`/api/sessions/${sess.id}`, { method: "DELETE" });
     invalidateCache("/api/sessions");
@@ -2228,13 +2594,8 @@
           : `<span class="pill-badge pill-warn">生成中 ${msg.task_progress || 10}%</span>`;
 
       const media = msg.media;
-      const storageTag = media
-        ? media.storage_type === "webdav"
-          ? `<span class="pill-badge pill-webdav">WebDAV</span>`
-          : `<span class="pill-badge">本地缓存</span>`
-        : "";
       const durText = msg.task_duration_ms
-        ? `<span class="mono-num">耗时 ${(msg.task_duration_ms / 1000).toFixed(1)}s</span>`
+        ? `<span class="mono-num ai-ext-dur">耗时 ${(msg.task_duration_ms / 1000).toFixed(1)}s</span>`
         : "";
 
       let aiBodyHtml = "";
@@ -2245,14 +2606,15 @@
           </div>
           <div class="asset-actions">
             <button class="btn-primary btn-xs retry-btn" type="button">${ico("refresh", "ui-ico-xs")}<span>立即重试</span></button>
-            <button class="btn-ghost btn-xs copy-btn" type="button">${ico("copy", "ui-ico-xs")}<span>复制提示词</span></button>
+            <button class="btn-ghost btn-xs copy-btn copy-icon-only-btn" type="button" style="margin-left:auto;" title="复制实际发送给模型的完整提示词" aria-label="复制提示词">${ico("copy", "ui-ico-sm")}</button>
           </div>
         `;
       } else if (media && media.thumb_url) {
         const isVideoMedia = media.media_type === "video";
         const primaryActionHtml = isVideoMedia
           ? `<button class="btn-ghost btn-xs view-btn" type="button">${ico("play", "ui-ico-xs")}<span>高清播放</span></button>`
-          : `<button class="btn-ghost btn-xs i2v-btn" type="button">${ico("video", "ui-ico-xs")}<span>图生视频</span></button>`;
+          : `<button class="btn-ghost btn-xs i2v-btn" type="button">${ico("video", "ui-ico-xs")}<span>视频创作</span></button>`;
+        const dlHref = `${mediaUrlWithAuth(media.file_url)}${media.file_url.includes("?") ? "&" : "?"}download=1`;
 
         aiBodyHtml = `
           <div class="ai-media-frame-wrap">
@@ -2261,13 +2623,13 @@
               <img loading="lazy" decoding="async" src="${mediaUrlWithAuth(media.thumb_url)}" alt="result"
                    onload="this.classList.add('loaded');if(this.naturalWidth&&this.naturalHeight){this.parentElement.style.aspectRatio=this.naturalWidth+' / '+this.naturalHeight;}if(this.previousElementSibling)this.previousElementSibling.style.display='none';" />
               ${isVideoMedia ? `<div class="play-overlay">${ico("play", "ui-ico-lg")}</div>` : ""}
+              <a class="media-corner-download-btn" href="${dlHref}" download title="${isVideoMedia ? "下载原视频" : "下载原图"}" aria-label="${isVideoMedia ? "下载原视频" : "下载原图"}" onclick="event.stopPropagation()">${ico("download", "ui-ico-sm")}</a>
               <button class="media-corner-edit-btn edit-btn" type="button">${ico(isVideoMedia ? "sparkles" : "edit", "ui-ico-xs")}<span>${isVideoMedia ? "编辑视频" : "编辑图片"}</span></button>
             </div>
           </div>
           <div class="asset-actions">
             ${primaryActionHtml}
-            <a class="btn-ghost btn-xs" href="${mediaUrlWithAuth(media.file_url)}&download=1" download>${ico("download", "ui-ico-xs")}<span>下载原件</span></a>
-            <button class="btn-ghost btn-xs copy-btn" type="button" style="margin-left:auto;" title="复制实际发送给模型的完整提示词">${ico("copy", "ui-ico-xs")}<span>复制提示词</span></button>
+            <button class="btn-ghost btn-xs copy-btn copy-icon-only-btn" type="button" style="margin-left:auto;" title="复制实际发送给模型的完整提示词" aria-label="复制提示词">${ico("copy", "ui-ico-sm")}</button>
           </div>
         `;
       } else {
@@ -2279,7 +2641,7 @@
             </div>
           </div>
           <div class="asset-actions">
-            <button class="btn-ghost btn-xs copy-btn" type="button" style="margin-left:auto;" title="复制实际发送给模型的完整提示词">${ico("copy", "ui-ico-xs")}<span>复制提示词</span></button>
+            <button class="btn-ghost btn-xs copy-btn copy-icon-only-btn" type="button" style="margin-left:auto;" title="复制实际发送给模型的完整提示词" aria-label="复制提示词">${ico("copy", "ui-ico-sm")}</button>
           </div>
         `;
       }
@@ -2298,20 +2660,21 @@
           </div>
         </div>
         <div class="ai-bubble-wrap">
-          <div class="ai-media-card">
-            <div class="ai-card-header">
-              <div class="ai-card-header-left">
-                ${statusBadge}
-                <span class="pill-badge">${esc(modeLabel)}</span>
-                ${modelIdText ? `<span class="model-mono-badge" title="调用模型">${esc(modelIdText)}</span>` : ""}
-                ${storageTag}
-              </div>
-              <div class="ai-card-header-right">
-                ${durText}
-                ${timeStr ? `<span class="mono-num" style="font-size:11px;">${esc(timeStr)}</span>` : ""}
-              </div>
+          <div class="ai-bubble-col">
+            <div class="ai-bubble-header">
+              <span class="pill-badge">${esc(modeLabel)}</span>
+              ${timeStr ? `<span class="mono-num ai-ext-time">${esc(timeStr)}</span>` : ""}
+              ${durText}
             </div>
-            ${aiBodyHtml}
+            <div class="ai-media-card">
+              <div class="ai-card-header">
+                <div class="ai-card-header-left">
+                  ${statusBadge}
+                  ${modelIdText ? `<span class="model-mono-badge" title="调用模型">${esc(modelIdText)}</span>` : ""}
+                </div>
+              </div>
+              ${aiBodyHtml}
+            </div>
           </div>
         </div>
       `;
@@ -2368,7 +2731,7 @@
         cb.onclick = () => {
           navigator.clipboard?.writeText(actualModelPrompt).catch(() => {});
           const orig = cb.innerHTML;
-          cb.innerHTML = `${ico("check", "ui-ico-xs")}<span>已复制</span>`;
+          cb.innerHTML = `${ico("check", "ui-ico-sm")}`;
           toast("已复制实际发给模型的完整提示词");
           setTimeout(() => { cb.innerHTML = orig; }, 1600);
         };
@@ -2459,6 +2822,7 @@
   }
 
   function openMediaInEditor(media) {
+    if (!requireNonGuest("编辑媒体作品")) return;
     state.editTargetMedia = media;
     state.selectedTemplate = null;
     updateTemplateTriggerUI();
@@ -2469,6 +2833,7 @@
   }
 
   async function openImageToVideo(media) {
+    if (!requireNonGuest("发起视频创作")) return;
     state.selectedTemplate = null;
     updateTemplateTriggerUI();
     expandComposer(false);
@@ -2485,24 +2850,39 @@
     const modal = document.getElementById("media-modal");
     const body = document.getElementById("modal-media-body");
     const url = mediaUrlWithAuth(media.file_url);
-    document.getElementById("modal-media-title").textContent =
-      media.media_type === "video" ? "高清视频播放" : "高清原图预览";
-    document.getElementById("modal-media-meta").textContent =
-      `${media.storage_type === "webdav" ? "WebDAV 按需回源 · " : "本地存储 · "}${(media.size_bytes / 1024 / 1024).toFixed(2)} MB`;
-    document.getElementById("modal-download-btn").href = `${url}${url.includes("?") ? "&" : "?"}download=1`;
-    document.getElementById("modal-edit-btn").textContent =
-      media.media_type === "video" ? "进入视频编辑" : "进入图片编辑";
+    const isVideo = media.media_type === "video";
+    document.getElementById("modal-media-title").textContent = isVideo ? "视频预览" : "图片预览";
+    document.getElementById("modal-media-meta").textContent = media.size_bytes
+      ? `${(media.size_bytes / 1024 / 1024).toFixed(2)} MB`
+      : "";
+    const dlBtn = document.getElementById("modal-download-btn");
+    dlBtn.href = `${url}${url.includes("?") ? "&" : "?"}download=1`;
+    dlBtn.textContent = isVideo ? "下载原视频" : "下载原图";
+    document.getElementById("modal-edit-btn").textContent = isVideo ? "进入视频编辑" : "进入图片编辑";
 
-    body.innerHTML = `<div class="shimmer-layer" id="modal-shimmer"></div>`;
-    if (media.media_type === "video") {
-      const video = document.createElement("video");
-      video.controls = true;
-      video.autoplay = true;
-      video.playsInline = true;
-      video.src = url;
-      video.onloadeddata = () => document.getElementById("modal-shimmer")?.remove();
-      body.appendChild(video);
+    if (window.AIVeo3Player) window.AIVeo3Player.destroyActive();
+    body.innerHTML = "";
+    if (isVideo) {
+      if (window.AIVeo3Player) {
+        const hlsBase = media.hls_url || `/api/media/${media.id}/hls/index.m3u8`;
+        window.AIVeo3Player.mount(body, {
+          hlsUrl: mediaUrlWithAuth(hlsBase),
+          fallbackUrl: url,
+          posterUrl: media.thumb_url ? mediaUrlWithAuth(media.thumb_url) : "",
+          decodeMode: window.AIVeo3Main?.getVideoDecodeMode?.() || "hardware",
+        });
+      } else {
+        body.innerHTML = `<div class="shimmer-layer" id="modal-shimmer"></div>`;
+        const video = document.createElement("video");
+        video.controls = true;
+        video.autoplay = true;
+        video.playsInline = true;
+        video.src = url;
+        video.onloadeddata = () => document.getElementById("modal-shimmer")?.remove();
+        body.appendChild(video);
+      }
     } else {
+      body.innerHTML = `<div class="shimmer-layer" id="modal-shimmer"></div>`;
       const img = document.createElement("img");
       img.src = url;
       img.onload = () => document.getElementById("modal-shimmer")?.remove();
@@ -2512,6 +2892,7 @@
   }
 
   function closeLightbox() {
+    if (window.AIVeo3Player) window.AIVeo3Player.destroyActive();
     document.getElementById("media-modal").classList.add("hidden");
     document.getElementById("modal-media-body").innerHTML = "";
     state.lightboxMedia = null;
@@ -2545,7 +2926,7 @@
     if (!openBtn) return;
 
     const model = getSelectedModelObject();
-    const supported = !!(model && model.supports_mask_edit);
+    const supported = !!(model && (model.supports_canvas_edit || model.supports_mask_edit));
 
     // Clean visibility: show ONLY the action button when supported; hide completely otherwise
     openBtn.classList.toggle("hidden", !supported);
@@ -2699,35 +3080,57 @@
         applyBtn.disabled = true;
         applyBtn.textContent = "上传蒙版中...";
         try {
+          const curModel = getSelectedModelObject();
+          const isComposite = curModel && curModel.mask_mode === "composite_inpaint";
           const outCanvas = document.createElement("canvas");
           outCanvas.width = maskEditor.naturalW;
           outCanvas.height = maskEditor.naturalH;
           const octx = outCanvas.getContext("2d");
-          octx.fillStyle = "#000000";
-          octx.fillRect(0, 0, outCanvas.width, outCanvas.height);
 
-          const maskTmp = document.createElement("canvas");
-          maskTmp.width = drawCanvas.width;
-          maskTmp.height = drawCanvas.height;
-          const tctx = maskTmp.getContext("2d");
-          const bin = tctx.createImageData(drawCanvas.width, drawCanvas.height);
-          for (let i = 0; i < srcData.data.length; i += 4) {
-            const on = srcData.data[i + 3] > 10;
-            bin.data[i] = on ? 255 : 0;
-            bin.data[i + 1] = on ? 255 : 0;
-            bin.data[i + 2] = on ? 255 : 0;
-            bin.data[i + 3] = on ? 255 : 0;
+          if (isComposite) {
+            const bgCanvas = document.getElementById("mask-bg-canvas");
+            if (bgCanvas) {
+              octx.drawImage(bgCanvas, 0, 0, outCanvas.width, outCanvas.height);
+            }
+            octx.drawImage(drawCanvas, 0, 0, outCanvas.width, outCanvas.height);
+            const blob = await new Promise((resolve) => outCanvas.toBlob(resolve, "image/png"));
+            const compFile = new File([blob], `canvas_inpaint_${Date.now()}.png`, { type: "image/png" });
+            const uploaded = await uploadFile(compFile, state.activeSessionId || "");
+            state.uploadedAssets.composite_source_media_id = uploaded;
+            state.uploadedAssets.mask_media_id = uploaded;
+            state.compositeInpaintActive = true;
+            updateBrushSupportBanner();
+            closeMaskModal();
+            toast("画布局部标注已合成并应用");
+          } else {
+            octx.fillStyle = "#000000";
+            octx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+
+            const maskTmp = document.createElement("canvas");
+            maskTmp.width = drawCanvas.width;
+            maskTmp.height = drawCanvas.height;
+            const tctx = maskTmp.getContext("2d");
+            const bin = tctx.createImageData(drawCanvas.width, drawCanvas.height);
+            for (let i = 0; i < srcData.data.length; i += 4) {
+              const on = srcData.data[i + 3] > 10;
+              bin.data[i] = on ? 255 : 0;
+              bin.data[i + 1] = on ? 255 : 0;
+              bin.data[i + 2] = on ? 255 : 0;
+              bin.data[i + 3] = on ? 255 : 0;
+            }
+            tctx.putImageData(bin, 0, 0);
+            octx.drawImage(maskTmp, 0, 0, outCanvas.width, outCanvas.height);
+
+            const blob = await new Promise((resolve) => outCanvas.toBlob(resolve, "image/png"));
+            const maskFile = new File([blob], `brush_mask_${Date.now()}.png`, { type: "image/png" });
+            const uploaded = await uploadFile(maskFile, state.activeSessionId || "");
+            state.uploadedAssets.mask_media_id = uploaded;
+            state.compositeInpaintActive = false;
+            delete state.uploadedAssets.composite_source_media_id;
+            updateBrushSupportBanner();
+            closeMaskModal();
+            toast("画布蒙版已应用");
           }
-          tctx.putImageData(bin, 0, 0);
-          octx.drawImage(maskTmp, 0, 0, outCanvas.width, outCanvas.height);
-
-          const blob = await new Promise((resolve) => outCanvas.toBlob(resolve, "image/png"));
-          const maskFile = new File([blob], `brush_mask_${Date.now()}.png`, { type: "image/png" });
-          const uploaded = await uploadFile(maskFile, state.activeSessionId || "");
-          state.uploadedAssets.mask_media_id = uploaded;
-          updateBrushSupportBanner();
-          closeMaskModal();
-          toast("画布蒙版已应用");
         } catch (err) {
           toast(err.message || "蒙版上传失败", true);
         } finally {
@@ -2739,13 +3142,14 @@
   }
 
   function openMaskEditor() {
+    if (!requireNonGuest("使用画布编辑")) return;
     const src = state.uploadedAssets.source_media_id;
     if (!src) {
       toast("请先上传待编辑源素材，再打开画布编辑", true);
       return;
     }
     const model = getSelectedModelObject();
-    if (!model || !model.supports_mask_edit) return;
+    if (!model || !(model.supports_canvas_edit || model.supports_mask_edit)) return;
     bindMaskEditorEventsOnce();
     const modal = document.getElementById("mask-editor-modal");
     const bgCanvas = document.getElementById("mask-bg-canvas");
@@ -2783,6 +3187,7 @@
   window.AIVeo3Studio = {
     init,
     switchMode,
+    refreshModels,
     loadPortfolio,
     openLightbox,
     closeDrawer,
