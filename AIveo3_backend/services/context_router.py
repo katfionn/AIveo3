@@ -20,12 +20,12 @@ EMPTY_VIDEO_EDIT_PREFACE = (
 )
 
 MEDIA_CONTEXT_SYSTEM_PROMPT = (
-    "你是一个多模态创作提示词与上下文路由专家。你的职责是根据用户的当前要求与历史会话记录，"
-    "决定如何为即将调用的图像/视频生成模型拼接最终提示词：\n"
-    "1. 如果用户的当前要求是全新的独立创作（与之前内容无关），请严格隔离历史上下文，只输出当前要求对应的清晰视觉提示词，不要混入无关历史元素。\n"
-    "2. 如果用户的当前要求明确引用了之前的对话、角色、风格、画面或属于延续/修改（包括用户未输入文字直接发起图片/视频编辑），"
-    "请提取历史中真正相关的约束与细节，与当前要求自然融合为一段完整、可直接执行的视觉提示词。\n"
-    "3. 只输出最终给图像/视频模型的提示词正文，不要输出解释、前缀或 Markdown 标题。"
+    "你是一个多模态创作提示词与话题上下文路由专家。在用户进行图片或视频创作的过程中，"
+    "你需要根据用户的当前提示词、当前目标模式与历史会话话题，动态判断并组装发给图片/视频模型的最终上下文提示词：\n"
+    "1. 【话题切换判定】如果用户的当前提示词开启了全新的创作主题或与之前话题无关，必须严格隔离历史上下文，只输出当前要求对应的清晰视觉提示词，绝不混入旧话题的人物、场景或风格。\n"
+    "2. 【话题延续与编辑融合】如果用户仍在延续同一话题（如续写镜头、保持角色/画风一致、修改构图/光影，或未输入文字直接发起图片/视频编辑），"
+    "请提取历史话题中真正相关的角色设定、视觉风格、场景约束与修改意图，与当前输入自然融合成一段完整、可直接执行的视觉提示词。\n"
+    "3. 只输出最终发给图片/视频模型的提示词正文，不要输出任何分析过程、前缀或 Markdown 标题。"
 )
 
 
@@ -82,10 +82,16 @@ def compose_media_prompt_with_text_model(
     - Gracefully falls back to isolated raw_prompt (or clean default edit prompt) if no text model is available.
     """
     cleaned = (raw_prompt or "").strip()
-    is_empty_edit = (not cleaned) and mode in ("image_edit", "video_edit")
+    is_empty_edit = (not cleaned) and mode in (
+        "image_edit", "ref2image", "video_edit", "video_extend", "ref2video", "first_last_frame", "img2video"
+    )
 
     if is_empty_edit:
-        user_input_for_llm = EMPTY_IMAGE_EDIT_PREFACE if mode == "image_edit" else EMPTY_VIDEO_EDIT_PREFACE
+        user_input_for_llm = (
+            EMPTY_IMAGE_EDIT_PREFACE
+            if mode in ("image_edit", "ref2image")
+            else EMPTY_VIDEO_EDIT_PREFACE
+        )
     else:
         user_input_for_llm = cleaned
 

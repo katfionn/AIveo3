@@ -23,6 +23,7 @@ COPY AIveo3_Logo.png /app/AIveo3_Logo.png
 
 RUN mkdir -p /app/Veo3_frontend/vendor && \
     if [ ! -f /app/Veo3_frontend/vendor/hls.min.js ]; then \
+      curl -fsSL https://registry.npmmirror.com/hls.js/1.5.18/files/dist/hls.min.js -o /app/Veo3_frontend/vendor/hls.min.js || \
       curl -fsSL https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js -o /app/Veo3_frontend/vendor/hls.min.js || \
       curl -fsSL https://unpkg.com/hls.js@1.5.18/dist/hls.min.js -o /app/Veo3_frontend/vendor/hls.min.js; \
     fi
