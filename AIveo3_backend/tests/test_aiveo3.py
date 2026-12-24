@@ -97,7 +97,7 @@ def test_dynamic_provider_catalog_variants_and_capability_filtering(client):
     admin_hdr = _login(client)
     catalog = client.get("/api/admin/providers/catalog", headers=admin_hdr).get_json()
     vendors = {p["vendor"] for p in catalog["providers"]}
-    assert vendors == {"google", "openai", "aliyun"}
+    assert {"google", "openai", "aliyun", "bytedance", "kuaishou", "minimax", "runway", "vidu", "bfl", "tencent", "luma", "midjourney"}.issubset(vendors)
 
     variant_counts = {p["vendor"]: len(p["variants"]) for p in catalog["providers"]}
     assert variant_counts["google"] >= 2
