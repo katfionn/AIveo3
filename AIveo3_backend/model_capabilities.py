@@ -200,7 +200,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
     if "happywan" in low or re.search(r"(^|[-_/])wan(\d|x|2\.|3\.|-)", low):
         is_image_wan = any(k in low for k in ("t2i", "i2i", "image", "style", "sketch", "inpaint", "x-v1", "wanx2", "wanx-")) and not any(k in low for k in ("t2v", "i2v", "video", "kf2v"))
         if is_image_wan:
-            can_edit = any(k in low for k in ("edit", "i2i", "inpaint", "x-v1", "wan2.6-image", "wan2.5-i2i"))
+            can_edit = any(k in low for k in ("edit", "i2i", "inpaint", "x-v1", "wan2.7-image", "wan2.6-image", "wan2.5-i2i"))
             return _base_profile(
                 media_type="image",
                 capabilities=["text2image", "image_edit"] if can_edit else ["text2image"],

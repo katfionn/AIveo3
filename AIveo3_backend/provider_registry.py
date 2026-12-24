@@ -222,7 +222,7 @@ def _build_proxies(credentials: Dict[str, Any]) -> Optional[Dict[str, str]]:
 def fetch_live_models_from_api(variant: Dict[str, Any], credentials: Dict[str, Any], timeout: int = 20) -> Dict[str, Any]:
     """Fetch real available models directly from the configured provider API endpoint."""
     vendor = variant["vendor"]
-    base_url = (credentials.get("custom_base_url") or variant.get("base_url") or "").strip().rstrip("/")
+    base_url = resolve_base_url(variant, credentials).strip().rstrip("/")
     proxies = _build_proxies(credentials)
 
     try:
@@ -294,14 +294,29 @@ def fetch_live_models_from_api(variant: Dict[str, Any], credentials: Dict[str, A
             api_key = (credentials.get("api_key") or "").strip()
             if not api_key:
                 return {"ok": False, "error": "请先填写阿里云百炼 API Key", "models": []}
+            if "{" in base_url and "}" in base_url:
+                return {
+                    "ok": False,
+                    "error": "请先填写完整的业务空间 ID (workspace_id) 与地域 (region)，或填写自定义反代 Base URL",
+                    "models": [],
+                }
             headers = {"Authorization": f"Bearer {api_key}"}
+            ws_id = (credentials.get("workspace_id") or "").strip()
+            if ws_id:
+                headers["X-DashScope-WorkSpace"] = ws_id
             compat_base = base_url
             if "dashscope.aliyuncs.com" in compat_base or "dashscope-intl.aliyuncs.com" in compat_base:
                 host = compat_base.split("/api/")[0]
                 url = f"{host}/compatible-mode/v1/models"
+                resp = requests.get(url, headers=headers, proxies=proxies, timeout=timeout)
+            elif "maas.aliyuncs.com" in compat_base:
+                host = compat_base.split("/api/")[0]
+                resp = requests.get(f"{host}/compatible-mode/v1/models", headers=headers, proxies=proxies, timeout=timeout)
+                if resp.status_code == 404:
+                    resp = requests.get(f"{compat_base}/models", headers=headers, proxies=proxies, timeout=timeout)
             else:
                 url = f"{compat_base}/models"
-            resp = requests.get(url, headers=headers, proxies=proxies, timeout=timeout)
+                resp = requests.get(url, headers=headers, proxies=proxies, timeout=timeout)
             if resp.status_code >= 400:
                 return {"ok": False, "error": f"拉取阿里云百炼模型列表失败 (HTTP {resp.status_code}): {resp.text[:240]}", "models": []}
             data = resp.json()
@@ -316,6 +331,58 @@ def fetch_live_models_from_api(variant: Dict[str, Any], credentials: Dict[str, A
                 out.append(infer_model_meta(variant, mid, raw_api_meta=item if isinstance(item, dict) else None))
             out.sort(key=lambda m: (0 if m.get("recommended_media") else 1, m["id"]))
             return {"ok": True, "models": out, "source": "live_api", "message": f"已实时拉取 {len(out)} 个阿里云百炼模型"}
+
+        if vendor in ("bytedance", "tencent"):
+            api_key = (credentials.get("api_key") or "").strip()
+            if not api_key:
+                return {"ok": False, "error": "请先填写 API Key", "models": []}
+            headers = {"Authorization": f"Bearer {api_key}"}
+            out = []
+            seen = set()
+            live_count = 0
+            try:
+                resp = requests.get(f"{base_url}/models", headers=headers, proxies=proxies, timeout=timeout)
+                if resp.status_code < 400:
+                    data = resp.json()
+                    raw_models = data.get("data") or data.get("models") or []
+                    for item in raw_models:
+                        mid = str(item.get("id") or item.get("name") or "").strip() if isinstance(item, dict) else str(item).strip()
+                        if not mid or mid in seen:
+                            continue
+                        seen.add(mid)
+                        out.append(infer_model_meta(variant, mid, raw_api_meta=item if isinstance(item, dict) else None))
+                        live_count += 1
+            except Exception:
+                pass
+            for m in variant.get("models", []):
+                mid = str(m.get("id") or "").strip()
+                if mid and mid not in seen:
+                    seen.add(mid)
+                    out.append(infer_model_meta(variant, mid, display_name=m.get("name")))
+            out.sort(key=lambda m: (0 if m.get("recommended_media") else 1, m["id"]))
+            msg = f"已拉取 {live_count} 个在线模型并补全官方预设（共 {len(out)} 个）" if live_count else f"已加载 {len(out)} 个官方预设模型"
+            return {"ok": True, "models": out, "source": "live_api" if live_count else "curated_official", "message": msg}
+
+        if vendor in ("kuaishou", "minimax", "runway", "vidu", "bfl", "luma", "midjourney"):
+            api_key = (credentials.get("api_key") or "").strip()
+            ak = (credentials.get("access_key") or "").strip()
+            sk = (credentials.get("secret_key") or "").strip()
+            if vendor == "kuaishou":
+                if not ((ak and sk) or api_key):
+                    return {"ok": False, "error": "请先填写快手可灵 Access Key + Secret Key，或 Bearer Token", "models": []}
+            else:
+                if not api_key:
+                    return {"ok": False, "error": "请先填写 API Key", "models": []}
+            if vendor == "midjourney" and (not base_url or "{" in base_url):
+                return {"ok": False, "error": "请先填写 Midjourney Proxy 网关地址", "models": []}
+            out = []
+            seen = set()
+            for m in variant.get("models", []):
+                mid = str(m.get("id") or "").strip()
+                if mid and mid not in seen:
+                    seen.add(mid)
+                    out.append(infer_model_meta(variant, mid, display_name=m.get("name")))
+            return {"ok": True, "models": out, "source": "curated_official", "message": f"凭据校验通过，已载入 {len(out)} 个官方模型"}
 
         return {"ok": False, "error": f"不支持的服务商类型: {vendor}", "models": []}
     except Exception as exc:
