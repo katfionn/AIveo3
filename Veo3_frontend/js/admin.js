@@ -15,18 +15,25 @@
     editTab: "basic",
     editModelSearch: "",
     tabSeq: 0,
+    tabAbort: null,
+    logsPage: 1,
+    mediaPage: 1,
   };
 
   const CAP_LABELS = {
     text2video: "文生视频",
-    image2video: "图生视频",
+    img2video: "图生视频",
     video_edit: "视频编辑",
     text2image: "文生图",
     image_edit: "图片编辑",
-    tvc: "TVC",
-    ecommerce: "电商图",
   };
   const ALL_CAPS = Object.keys(CAP_LABELS);
+  const MEDIA_TYPE_LABELS = {
+    video: "视频",
+    image: "图片",
+    text: "文本",
+    audio: "音频",
+  };
 
   function esc(str) {
     return String(str ?? "")
@@ -53,7 +60,60 @@
     media: "全站媒体资源库",
     webdav: "WebDAV 挂载存储",
     users: "用户账号管理",
+    general: "通用设置",
   };
+
+
+  /**
+   * Reusable Obsidian Glass Pagination Bar (15 items/page)
+   */
+  function renderPagination(container, { page, totalPages, total, pageSize = 15, onPage }) {
+    if (!container) return;
+    const tp = Math.max(1, Number(totalPages) || 1);
+    const cur = Math.min(tp, Math.max(1, Number(page) || 1));
+    const startItem = total > 0 ? (cur - 1) * pageSize + 1 : 0;
+    const endItem = Math.min(total, cur * pageSize);
+
+    // Build compact page number list with ellipsis
+    const pages = [];
+    if (tp <= 7) {
+      for (let i = 1; i <= tp; i++) pages.push(i);
+    } else {
+      pages.push(1);
+      if (cur > 3) pages.push("...");
+      for (let i = Math.max(2, cur - 1); i <= Math.min(tp - 1, cur + 1); i++) pages.push(i);
+      if (cur < tp - 2) pages.push("...");
+      pages.push(tp);
+    }
+
+    container.innerHTML = `
+      <div class="og-pagination" role="navigation" aria-label="分页导航">
+        <div class="og-page-meta muted-text mono-num">
+          显示 ${startItem}–${endItem} / 共 ${total} 条 · 每页 ${pageSize} 条
+        </div>
+        <div class="og-page-controls">
+          <button type="button" class="og-page-btn" data-page="${cur - 1}" ${cur <= 1 ? "disabled" : ""} aria-label="上一页">‹ 上一页</button>
+          ${pages
+            .map((p) =>
+              p === "..."
+                ? `<span class="og-page-ellipsis">…</span>`
+                : `<button type="button" class="og-page-btn ${p === cur ? "active" : ""}" data-page="${p}">${p}</button>`
+            )
+            .join("")}
+          <button type="button" class="og-page-btn" data-page="${cur + 1}" ${cur >= tp ? "disabled" : ""} aria-label="下一页">下一页 ›</button>
+        </div>
+      </div>
+    `;
+    container.querySelectorAll(".og-page-btn[data-page]").forEach((btn) => {
+      btn.onclick = () => {
+        if (btn.disabled) return;
+        const next = Number(btn.dataset.page);
+        if (next >= 1 && next <= tp && next !== cur) {
+          onPage(next);
+        }
+      };
+    });
+  }
 
   function isMobileViewport() {
     return window.matchMedia && window.matchMedia("(max-width: 860px)").matches;
@@ -258,6 +318,11 @@
   }
 
   async function switchTab(tab) {
+    if (state.tabAbort) {
+      try { state.tabAbort.abort(); } catch (_e) {}
+    }
+    state.tabAbort = new AbortController();
+    const signal = state.tabAbort.signal;
     state.tab = tab;
     const seq = ++state.tabSeq;
     const subTitle = document.getElementById("aosp-subbar-title");
@@ -265,26 +330,35 @@
     document.querySelectorAll(".admin-nav-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.tab === tab);
     });
-    if (tab === "overview") await renderOverviewTab(seq);
-    else if (tab === "providers") await renderProvidersTab(seq);
-    else if (tab === "media") await renderMediaLibraryTab(seq);
-    else if (tab === "webdav") await renderWebdavTab(seq);
-    else if (tab === "users") await renderUsersTab(seq);
+    try {
+      if (tab === "overview") await renderOverviewTab(seq, signal);
+      else if (tab === "providers") await renderProvidersTab(seq, signal);
+      else if (tab === "media") await renderMediaLibraryTab(seq, signal);
+      else if (tab === "webdav") await renderWebdavTab(seq, signal);
+      else if (tab === "users") await renderUsersTab(seq, signal);
+      else if (tab === "general") await renderGeneralSettingsTab(seq, signal);
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (seq !== state.tabSeq) return;
+      toast(err && err.message ? err.message : "加载后台视图失败", true);
+    }
   }
 
   /* ================================================================
      1. Overview & Human-Readable LLM Observability Logs (v1 + v2.3)
      ================================================================ */
-  async function renderOverviewTab(seq = state.tabSeq) {
+  async function renderOverviewTab(seq = state.tabSeq, signal = null) {
     const root = document.getElementById("admin-content");
-    if (!getCached("/api/admin/metrics", 25000) || !getCached("/api/admin/logs?limit=40", 25000)) {
+    state.logsPage = 1;
+    const firstLogsUrl = "/api/admin/logs?page=1&limit=15";
+    if (!getCached("/api/admin/metrics", 25000) || !getCached(firstLogsUrl, 25000)) {
       renderAdminSkeleton("overview");
     }
     const [metrics, logsRes] = await Promise.all([
-      cachedRequest("/api/admin/metrics", { ttlMs: 25000 }),
-      cachedRequest("/api/admin/logs?limit=40", { ttlMs: 25000 }),
+      cachedRequest("/api/admin/metrics", { ttlMs: 25000, signal }),
+      cachedRequest(firstLogsUrl, { ttlMs: 25000, signal }),
     ]);
-    if (seq !== state.tabSeq) return;
+    if (seq !== state.tabSeq || (signal && signal.aborted)) return;
 
     root.innerHTML = `
       <div class="kpi-grid">
@@ -345,11 +419,13 @@
             <tbody id="logs-tbody"></tbody>
           </table>
         </div>
+        <div id="logs-pagination"></div>
       </div>
     `;
     upgradeSelects(root);
 
-    const fillRows = (items) => {
+    const fillRows = (resData) => {
+      const items = resData.items || [];
       const tbody = document.getElementById("logs-tbody");
       if (!items.length) {
         tbody.innerHTML = `<tr><td colspan="9" class="muted-text" style="text-align:center;padding:24px;">暂无调用日志记录</td></tr>`;
@@ -375,19 +451,37 @@
       });
     };
 
-    fillRows(logsRes.items || []);
-
-    document.getElementById("log-filter-btn").onclick = async () => {
-      const q = new URLSearchParams({ limit: "60" });
-      const ip = document.getElementById("log-filter-ip").value.trim();
-      const s = document.getElementById("log-filter-search").value.trim();
-      const st = document.getElementById("log-filter-status").value;
+    const loadLogsPage = async (page = 1) => {
+      state.logsPage = page;
+      const q = new URLSearchParams({ page: String(page), limit: "15" });
+      const ip = (document.getElementById("log-filter-ip")?.value || "").trim();
+      const s = (document.getElementById("log-filter-search")?.value || "").trim();
+      const st = document.getElementById("log-filter-status")?.value || "";
       if (ip) q.set("client_ip", ip);
       if (s) q.set("search", s);
       if (st) q.set("status", st);
       const res = await request(`/api/admin/logs?${q.toString()}`);
-      fillRows(res.items || []);
+      if (seq !== state.tabSeq) return;
+      fillRows(res);
+      renderPagination(document.getElementById("logs-pagination"), {
+        page: res.page || page,
+        totalPages: res.total_pages || Math.max(1, Math.ceil((res.total || 0) / 15)),
+        total: res.total || 0,
+        pageSize: 15,
+        onPage: (p) => loadLogsPage(p),
+      });
     };
+
+    fillRows(logsRes);
+    renderPagination(document.getElementById("logs-pagination"), {
+      page: logsRes.page || 1,
+      totalPages: logsRes.total_pages || Math.max(1, Math.ceil((logsRes.total || 0) / 15)),
+      total: logsRes.total || 0,
+      pageSize: 15,
+      onPage: (p) => loadLogsPage(p),
+    });
+
+    document.getElementById("log-filter-btn").onclick = () => loadLogsPage(1);
   }
 
   /* ================================================================
@@ -401,7 +495,7 @@
     return out;
   }
 
-  async function renderProvidersTab(seq = state.tabSeq) {
+  async function renderProvidersTab(seq = state.tabSeq, signal = null) {
     const root = document.getElementById("admin-content");
     if (!getCached("/api/admin/providers/catalog", 60000) || !getCached("/api/admin/accounts", 25000)) {
       renderAdminSkeleton("table");
@@ -550,6 +644,10 @@
         }
         box.appendChild(lbl);
       });
+      const statusEl = document.getElementById("live-models-status");
+      if (statusEl && state.fetchedModels.length > 0) {
+        statusEl.innerHTML = `<span style="color:#86efac;">共 ${state.fetchedModels.length} 个模型 · 已勾选 <strong class="mono-num">${state.selectedModelIds.size}</strong> 个</span>`;
+      }
     };
 
     const renderVariantFields = () => {
@@ -655,7 +753,10 @@
         state.fetchedModels.unshift({
           id: mid,
           name: mid,
-          capabilities: ["text2video", "img2video", "text2image", "image_edit", "tvc", "ecommerce"],
+          capabilities: ["text2image", "image_edit"],
+          media_type: "image",
+          is_custom: true,
+          supports_canvas_edit: true,
           recommended_media: true,
         });
       }
@@ -794,7 +895,11 @@
             protocol: "",
             detected_mask_edit: false,
             supports_mask_edit: false,
-            capabilities: ["text2video", "img2video", "text2image", "image_edit", "tvc", "ecommerce"],
+            capabilities: ["text2image", "image_edit"],
+            media_type: "image",
+            is_custom: true,
+            supports_canvas_edit: true,
+            supports_mask_edit: true,
             estimated_cost_usd: 0,
             enabled: true,
           });
@@ -1083,8 +1188,12 @@
           const modelId = viewModel.id;
           const m = d.models.find((item) => item.id === modelId);
           if (!m) return;
+          const isCustom = Boolean(m.is_custom);
           const hasImgEdit = (m.capabilities || []).includes("image_edit");
-          const detectedText = m.detected_mask_edit ? "检测：支持画笔" : "检测：不支持画笔";
+          const mTypeLabel = MEDIA_TYPE_LABELS[m.media_type] || "通用";
+          const ratioMeta = Array.isArray(m.aspect_ratios) && m.aspect_ratios.length ? `画幅 ${m.aspect_ratios.slice(0, 4).join("/")}` : "";
+          const durMeta = Array.isArray(m.durations) && m.durations.length ? `时长 ${m.durations.join("/")}s` : "";
+          const paramHint = [ratioMeta, durMeta].filter(Boolean).join(" · ");
           const card = document.createElement("div");
           card.className = `pe-model-card ${m.enabled ? "enabled" : ""}`;
           card.dataset.modelId = modelId;
@@ -1093,6 +1202,8 @@
               <label class="checkbox-inline" style="flex:1;min-width:0;">
                 <input type="checkbox" class="pe-m-enable" ${m.enabled ? "checked" : ""} />
                 <strong class="mono-num" style="font-size:13px;overflow:hidden;text-overflow:ellipsis;">${esc(modelId)}</strong>
+                <span class="pill-badge">${esc(mTypeLabel)}</span>
+                ${isCustom ? `<span class="pill-badge pill-warn">自定义</span>` : ""}
                 ${m.enabled ? `<span class="pe-pinned-tag">已启用置顶</span>` : ""}
               </label>
               <button type="button" class="btn-ghost btn-xs btn-danger pe-m-remove">移除</button>
@@ -1107,19 +1218,27 @@
                 <input type="number" step="0.001" min="0" class="glass-input mono-num pe-m-cost" value="${m.estimated_cost_usd ?? 0}" />
               </div>
             </div>
-            <div class="pe-cap-chips">
-              ${ALL_CAPS.map((cap) => {
-                const active = (m.capabilities || []).includes(cap);
-                return `<button type="button" class="pe-cap-chip ${active ? "active" : ""}" data-cap="${cap}">${esc(CAP_LABELS[cap])}</button>`;
-              }).join("")}
-            </div>
-            <div class="pe-mask-row ${hasImgEdit ? "" : "muted-mask-row"}">
-              <label class="checkbox-inline pe-mask-toggle-label">
-                <input type="checkbox" class="pe-m-mask-toggle" ${m.supports_mask_edit ? "checked" : ""} ${hasImgEdit ? "" : "disabled"} />
-                <span>允许画布编辑（局部蒙版重绘）</span>
-              </label>
-              <span class="pe-mask-detect-badge ${m.detected_mask_edit ? "supported" : "unsupported"}">${detectedText}</span>
-            </div>
+            ${
+              isCustom
+                ? `<div class="pe-cap-chips">
+                    ${ALL_CAPS.map((cap) => {
+                      const active = (m.capabilities || []).includes(cap);
+                      return `<button type="button" class="pe-cap-chip ${active ? "active" : ""}" data-cap="${cap}">${esc(CAP_LABELS[cap])}</button>`;
+                    }).join("")}
+                  </div>
+                  <div class="pe-mask-row ${hasImgEdit ? "" : "muted-mask-row"}">
+                    <label class="checkbox-inline pe-mask-toggle-label">
+                      <input type="checkbox" class="pe-m-mask-toggle" ${m.supports_canvas_edit || m.supports_mask_edit ? "checked" : ""} ${hasImgEdit ? "" : "disabled"} />
+                      <span>允许画布编辑（自定义模型）</span>
+                    </label>
+                  </div>`
+                : `<div class="pe-readonly-caps">
+                    ${(m.capabilities || []).length
+                      ? (m.capabilities || []).map((c) => `<span class="pill-badge">${esc(CAP_LABELS[c] || c)}</span>`).join("")
+                      : `<span class="muted-text" style="font-size:11px;">非视觉生成模型（${esc(mTypeLabel)}）</span>`}
+                    ${paramHint ? `<span class="muted-text mono-num" style="font-size:11px;margin-left:auto;">${esc(paramHint)}</span>` : ""}
+                  </div>`
+            }
           `;
 
           const enCb = card.querySelector(".pe-m-enable");
@@ -1139,10 +1258,15 @@
             if (target) target.estimated_cost_usd = parseFloat(ev.target.value || "0") || 0;
           };
           const maskCb = card.querySelector(".pe-m-mask-toggle");
-          maskCb.onchange = () => {
-            const target = d.models.find((item) => item.id === modelId);
-            if (target) target.supports_mask_edit = maskCb.checked;
-          };
+          if (maskCb) {
+            maskCb.onchange = () => {
+              const target = d.models.find((item) => item.id === modelId);
+              if (target) {
+                target.supports_canvas_edit = maskCb.checked;
+                target.supports_mask_edit = maskCb.checked;
+              }
+            };
+          }
           card.querySelectorAll(".pe-cap-chip").forEach((chip) => {
             chip.onclick = () => {
               const target = d.models.find((item) => item.id === modelId);
@@ -1152,14 +1276,16 @@
               if (idx >= 0) target.capabilities.splice(idx, 1);
               else target.capabilities.push(cap);
               chip.classList.toggle("active", idx < 0);
-              if (cap === "image_edit") {
+              if (cap === "image_edit" && maskCb) {
                 const nowHas = target.capabilities.includes("image_edit");
                 maskCb.disabled = !nowHas;
                 if (!nowHas) {
+                  target.supports_canvas_edit = false;
                   target.supports_mask_edit = false;
                   maskCb.checked = false;
                 }
-                card.querySelector(".pe-mask-row").classList.toggle("muted-mask-row", !nowHas);
+                const row = card.querySelector(".pe-mask-row");
+                if (row) row.classList.toggle("muted-mask-row", !nowHas);
               }
             };
           });
@@ -1196,7 +1322,11 @@
           d.models.unshift({
             id: mid,
             name: mid,
-            capabilities: ["text2video", "img2video", "text2image", "image_edit", "tvc", "ecommerce"],
+            capabilities: ["text2image", "image_edit"],
+            media_type: "image",
+            is_custom: true,
+            supports_canvas_edit: true,
+            supports_mask_edit: true,
             estimated_cost_usd: 0,
             enabled: true,
           });
@@ -1368,16 +1498,18 @@
   /* ================================================================
      3. Global Media Library (Storage & Creator Attribution)
      ================================================================ */
-  async function renderMediaLibraryTab(seq = state.tabSeq) {
+  async function renderMediaLibraryTab(seq = state.tabSeq, signal = null) {
     const root = document.getElementById("admin-content");
-    if (!getCached("/api/admin/media?limit=80", 25000)) {
+    state.mediaPage = 1;
+    const firstUrl = "/api/admin/media?page=1&page_size=15";
+    if (!getCached(firstUrl, 25000)) {
       renderAdminSkeleton("table");
     }
     const [mediaRes, usersRes] = await Promise.all([
-      cachedRequest("/api/admin/media?limit=80", { ttlMs: 25000 }),
-      cachedRequest("/api/admin/users", { ttlMs: 45000 }),
+      cachedRequest(firstUrl, { ttlMs: 25000, signal }),
+      cachedRequest("/api/admin/users", { ttlMs: 45000, signal }),
     ]);
-    if (seq !== state.tabSeq) return;
+    if (seq !== state.tabSeq || (signal && signal.aborted)) return;
     const users = usersRes.users || [];
 
     root.innerHTML = `
@@ -1385,22 +1517,28 @@
         <div class="panel-header" style="margin-bottom:14px;">
           <div>
             <h2>全站媒体资源库</h2>
-            <p class="muted-text">查看全站产出与上传媒体的存储位置（本地 / WebDAV）、文件体积与所属用户</p>
+            <p class="muted-text">统一管理 AI 生成作品与用户上传附件（原文件无损保存，同步遵循本地 / WebDAV 存储策略）</p>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <select id="ml-user" class="glass-select" style="width:130px;">
+            <select id="ml-user" class="glass-select" style="width:126px;">
               <option value="">全部用户</option>
               ${users.map((u) => `<option value="${u.id}">${esc(u.username)}</option>`).join("")}
             </select>
-            <select id="ml-storage" class="glass-select" style="width:120px;">
+            <select id="ml-source" class="glass-select" style="width:118px;">
+              <option value="">全部来源</option>
+              <option value="generated">AI 产出</option>
+              <option value="attachment">用户附件</option>
+            </select>
+            <select id="ml-storage" class="glass-select" style="width:118px;">
               <option value="">全部存储</option>
-              <option value="local">本地缓存</option>
+              <option value="local">本地存储</option>
               <option value="webdav">WebDAV 云端</option>
             </select>
             <select id="ml-type" class="glass-select" style="width:110px;">
               <option value="">全部类型</option>
               <option value="video">视频</option>
               <option value="image">图片</option>
+              <option value="attachment">附件</option>
             </select>
             <input id="ml-search" class="glass-input" style="width:150px;" placeholder="搜索文件名/用户" />
             <button id="ml-filter-btn" class="btn-primary btn-sm" type="button">筛选</button>
@@ -1409,69 +1547,89 @@
         <div class="table-wrap">
           <table class="glass-table">
             <thead>
-              <tr><th>缩略图</th><th>文件名</th><th>类型</th><th>存储位置</th><th>体积</th><th>所属用户</th><th>创建时间</th><th>操作</th></tr>
+              <tr><th>缩略图</th><th>文件名</th><th>类型 / 来源</th><th>存储位置</th><th>体积</th><th>所属用户</th><th>创建时间</th><th>操作</th></tr>
             </thead>
             <tbody id="ml-tbody"></tbody>
           </table>
         </div>
+        <div id="ml-pagination"></div>
       </div>
     `;
     upgradeSelects(root);
 
-    const fillMedia = (items) => {
-      const tbody = document.getElementById("ml-tbody");
-      if (!items.length) {
-        tbody.innerHTML = `<tr><td colspan="8" class="muted-text" style="text-align:center;padding:24px;">暂无匹配的媒体记录</td></tr>`;
-        return;
-      }
-      tbody.innerHTML = "";
-      items.forEach((m) => {
-        const tr = document.createElement("tr");
-        tr.innerHTML = `
-          <td>${m.thumb_url ? `<img src="${mediaUrlWithAuth(m.thumb_url)}" style="width:48px;height:36px;object-fit:cover;border-radius:6px;" loading="lazy" />` : "-"}</td>
-          <td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(m.filename)}</td>
-          <td><span class="pill-badge">${esc(m.media_type)}</span></td>
-          <td>${m.storage_type === "webdav" ? `<span class="pill-badge pill-webdav">WebDAV</span>` : `<span class="pill-badge">本地</span>`}</td>
-          <td class="mono-num">${(m.size_bytes / 1024 / 1024).toFixed(2)} MB</td>
-          <td>${esc(m.username)}</td>
-          <td class="mono-num" style="white-space:nowrap;">${esc(fmtTime(m.created_at))}</td>
-          <td style="display:flex;gap:6px;">
-            <button class="btn-ghost btn-xs preview-m-btn" type="button">预览</button>
-            <button class="btn-ghost btn-xs btn-danger del-m-btn" type="button">删除</button>
-          </td>
-        `;
-        tr.querySelector(".preview-m-btn").onclick = () => window.AIVeo3Studio.openLightbox(m);
-        tr.querySelector(".del-m-btn").onclick = async () => {
-          if (!confirm(`确认删除媒体「${m.filename}」？`)) return;
-          await request(`/api/admin/media/${m.id}`, { method: "DELETE" });
-          toast("媒体记录已删除");
-          invalidateCache("/api/admin/media"); await renderMediaLibraryTab();
-        };
-        tbody.appendChild(tr);
-      });
-    };
-
-    fillMedia(mediaRes.items || []);
-
-    document.getElementById("ml-filter-btn").onclick = async () => {
-      const q = new URLSearchParams({ limit: "80" });
-      const u = document.getElementById("ml-user").value;
-      const st = document.getElementById("ml-storage").value;
-      const tp = document.getElementById("ml-type").value;
-      const kw = document.getElementById("ml-search").value.trim();
+    const loadMediaPage = async (page = 1) => {
+      state.mediaPage = page;
+      const q = new URLSearchParams({ page: String(page), page_size: "15" });
+      const u = document.getElementById("ml-user")?.value || "";
+      const srcType = document.getElementById("ml-source")?.value || "";
+      const st = document.getElementById("ml-storage")?.value || "";
+      const tp = document.getElementById("ml-type")?.value || "";
+      const kw = (document.getElementById("ml-search")?.value || "").trim();
       if (u) q.set("user_id", u);
+      if (srcType) q.set("asset_source", srcType);
       if (st) q.set("storage_type", st);
       if (tp) q.set("media_type", tp);
       if (kw) q.set("q", kw);
       const res = await request(`/api/admin/media?${q.toString()}`);
-      fillMedia(res.items || []);
+      if (seq !== state.tabSeq) return;
+      fillMedia(res);
     };
+
+    const fillMedia = (resData) => {
+      const items = resData.items || [];
+      const tbody = document.getElementById("ml-tbody");
+      if (!tbody) return;
+      if (!items.length) {
+        tbody.innerHTML = `<tr><td colspan="8" class="muted-text" style="text-align:center;padding:24px;">暂无匹配的媒体记录</td></tr>`;
+      } else {
+        tbody.innerHTML = "";
+        items.forEach((m) => {
+          const isAtt = m.asset_source === "attachment";
+          const tr = document.createElement("tr");
+          tr.innerHTML = `
+            <td>${m.thumb_url ? `<img src="${mediaUrlWithAuth(m.thumb_url)}" style="width:48px;height:36px;object-fit:cover;border-radius:6px;" loading="lazy" />` : "-"}</td>
+            <td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(m.filename)}">${esc(m.filename)}</td>
+            <td>
+              <span class="pill-badge">${esc(MEDIA_TYPE_LABELS[m.media_type] || m.media_type)}</span>
+              ${isAtt ? `<span class="pill-badge pill-warn">附件</span>` : `<span class="pill-badge pill-success">AI 产出</span>`}
+            </td>
+            <td>${m.storage_type === "webdav" ? `<span class="pill-badge pill-webdav">WebDAV</span>` : `<span class="pill-badge">本地</span>`}</td>
+            <td class="mono-num">${(m.size_bytes / 1024 / 1024).toFixed(2)} MB</td>
+            <td>${esc(m.username)}</td>
+            <td class="mono-num" style="white-space:nowrap;">${esc(fmtTime(m.created_at))}</td>
+            <td style="display:flex;gap:6px;">
+              <button class="btn-ghost btn-xs preview-m-btn" type="button">预览</button>
+              <button class="btn-ghost btn-xs btn-danger del-m-btn" type="button">删除</button>
+            </td>
+          `;
+          tr.querySelector(".preview-m-btn").onclick = () => window.AIVeo3Studio.openLightbox(m);
+          tr.querySelector(".del-m-btn").onclick = async () => {
+            if (!confirm(`确认删除媒体「${m.filename}」？`)) return;
+            await request(`/api/admin/media/${m.id}`, { method: "DELETE" });
+            toast("媒体记录已删除");
+            invalidateCache("/api/admin/media");
+            await loadMediaPage(state.mediaPage);
+          };
+          tbody.appendChild(tr);
+        });
+      }
+      renderPagination(document.getElementById("ml-pagination"), {
+        page: resData.page || state.mediaPage,
+        totalPages: resData.total_pages || Math.max(1, Math.ceil((resData.total || 0) / 15)),
+        total: resData.total || 0,
+        pageSize: 15,
+        onPage: (p) => loadMediaPage(p),
+      });
+    };
+
+    fillMedia(mediaRes);
+    document.getElementById("ml-filter-btn").onclick = () => loadMediaPage(1);
   }
 
   /* ================================================================
      4. WebDAV Storage Offload Config
      ================================================================ */
-  async function renderWebdavTab(seq = state.tabSeq) {
+  async function renderWebdavTab(seq = state.tabSeq, signal = null) {
     const root = document.getElementById("admin-content");
     if (!getCached("/api/admin/settings", 30000)) {
       renderAdminSkeleton("table");
@@ -1554,7 +1712,7 @@
   /* ================================================================
      5. User Account Management
      ================================================================ */
-  async function renderUsersTab(seq = state.tabSeq) {
+  async function renderUsersTab(seq = state.tabSeq, signal = null) {
     const root = document.getElementById("admin-content");
     if (!getCached("/api/admin/users", 30000)) {
       renderAdminSkeleton("table");
@@ -1663,6 +1821,127 @@
       };
       tbody.appendChild(tr);
     });
+  }
+
+
+  /* ================================================================
+     6. General Settings & Performance Optimization (Video Decode Mode)
+     ================================================================ */
+  async function renderGeneralSettingsTab(seq = state.tabSeq, signal = null) {
+    const root = document.getElementById("admin-content");
+    if (!getCached("/api/admin/settings", 25000)) {
+      renderAdminSkeleton("form");
+    }
+    const settings = await cachedRequest("/api/admin/settings", { ttlMs: 25000, signal });
+    if (seq !== state.tabSeq || (signal && signal.aborted)) return;
+    const g = settings.general || {};
+    const decodeMode = g.video_decode_mode === "software" ? "software" : "hardware";
+
+    root.innerHTML = `
+      <div class="glass-card" style="padding:22px;max-width:780px;">
+        <div class="panel-header" style="margin-bottom:18px;">
+          <div>
+            <h2>通用设置</h2>
+            <p class="muted-text">配置站点基础信息、缩略图压缩与视频播放性能优化参数</p>
+          </div>
+        </div>
+        <form id="general-settings-form" class="form-stack">
+          <div class="settings-section-card">
+            <h3 class="settings-section-title">性能优化设置</h3>
+            <p class="muted-text" style="font-size:12.5px;margin-bottom:14px;">
+              应用内视频预览采用 512 Kbps 分段流（fMP4 HLS）+ 客户端本地分段缓存，原视频文件保持无损。可按终端硬件环境选择视频解码方式：
+            </p>
+            <div class="field-group">
+              <label>视频解码</label>
+              <div class="decode-mode-grid" id="decode-mode-grid">
+                <label class="decode-option-card ${decodeMode === "hardware" ? "active" : ""}">
+                  <input type="radio" name="video_decode_mode" value="hardware" ${decodeMode === "hardware" ? "checked" : ""} />
+                  <div>
+                    <div class="decode-opt-title">硬件解码（推荐）</div>
+                    <div class="decode-opt-desc">优先调用浏览器 MSE 与 GPU 硬件加速解码，低功耗、流畅度最高</div>
+                  </div>
+                </label>
+                <label class="decode-option-card ${decodeMode === "software" ? "active" : ""}">
+                  <input type="radio" name="video_decode_mode" value="software" ${decodeMode === "software" ? "checked" : ""} />
+                  <div>
+                    <div class="decode-opt-title">软件解码</div>
+                    <div class="decode-opt-desc">启用 Web Worker 软解封装与 Canvas 2D 帧合成，兼容无硬解或虚拟化显卡环境</div>
+                  </div>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-section-card">
+            <h3 class="settings-section-title">站点与媒体基础配置</h3>
+            <div class="form-grid-2">
+              <div class="field-group">
+                <label>站点名称</label>
+                <input id="gen-site-name" class="glass-input" value="${esc(g.site_name || "AIVeo3 Studio")}" />
+              </div>
+              <div class="field-group">
+                <label>任务轮询间隔 (秒)</label>
+                <input id="gen-poll-sec" type="number" min="2" max="60" class="glass-input mono-num" value="${g.poll_interval_sec ?? 5}" />
+              </div>
+              <div class="field-group">
+                <label>缩略图最大宽度 (px)</label>
+                <input id="gen-thumb-w" type="number" min="160" max="1024" class="glass-input mono-num" value="${g.thumbnail_max_width ?? 480}" />
+              </div>
+              <div class="field-group">
+                <label>WebP 缩略图质量 (40–95)</label>
+                <input id="gen-thumb-q" type="number" min="40" max="95" class="glass-input mono-num" value="${g.thumbnail_quality ?? 76}" />
+              </div>
+            </div>
+          </div>
+
+          <div style="display:flex;justify-content:flex-end;gap:10px;">
+            <button type="button" id="gen-clear-hls-cache-btn" class="btn-ghost btn-sm">清理本地分段缓存</button>
+            <button type="submit" class="btn-primary btn-sm">保存通用设置</button>
+          </div>
+        </form>
+      </div>
+    `;
+
+    root.querySelectorAll('input[name="video_decode_mode"]').forEach((radio) => {
+      radio.onchange = () => {
+        root.querySelectorAll(".decode-option-card").forEach((c) => c.classList.remove("active"));
+        radio.closest(".decode-option-card")?.classList.add("active");
+      };
+    });
+
+    const clearBtn = document.getElementById("gen-clear-hls-cache-btn");
+    if (clearBtn) {
+      clearBtn.onclick = () => {
+        if (window.AIVeo3Player && window.AIVeo3Player.clearSegmentCache) {
+          window.AIVeo3Player.clearSegmentCache();
+        }
+        toast("已清空浏览器本地视频分段缓存");
+      };
+    }
+
+    document.getElementById("general-settings-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const selectedDecode = root.querySelector('input[name="video_decode_mode"]:checked')?.value || "hardware";
+      const payload = {
+        site_name: document.getElementById("gen-site-name").value.trim() || "AIVeo3 Studio",
+        poll_interval_sec: parseInt(document.getElementById("gen-poll-sec").value || "5", 10),
+        thumbnail_max_width: parseInt(document.getElementById("gen-thumb-w").value || "480", 10),
+        thumbnail_quality: parseInt(document.getElementById("gen-thumb-q").value || "76", 10),
+        video_decode_mode: selectedDecode,
+      };
+      try {
+        await request("/api/admin/settings/general", { method: "PUT", body: JSON.stringify(payload) });
+        if (window.AIVeo3Main && window.AIVeo3Main.setVideoDecodeMode) {
+          window.AIVeo3Main.setVideoDecodeMode(selectedDecode);
+        }
+        const siteTitleEl = document.getElementById("site-title");
+        if (siteTitleEl) siteTitleEl.textContent = payload.site_name;
+        invalidateCache("/api/admin/settings");
+        toast("通用设置与性能优化配置已保存");
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
   }
 
   window.AIVeo3Admin = { init, open, switchTab, openProviderEditModal };
