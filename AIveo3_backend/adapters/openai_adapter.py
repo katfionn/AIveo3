@@ -70,9 +70,9 @@ class OpenAIProviderAdapter(BaseProviderAdapter):
         protocol = model_meta.get("protocol", "openai_image")
         if req.mode == "text_chat" or protocol == "openai_chat":
             return self._run_chat(req, progress_cb)
-        if req.mode in ("text2video", "img2video", "video_edit", "tvc") or protocol in ("openai_videos", "openai_video"):
+        if req.mode in ("text2video", "img2video", "first_last_frame", "ref2video", "video_edit", "video_extend", "tvc") or protocol in ("openai_videos", "openai_video"):
             return self._run_videos(req, poll_interval, timeout_sec, progress_cb)
-        if protocol in ("openai_images", "openai_image", "openai_chat_image") or req.mode in ("text2image", "image_edit", "ecommerce"):
+        if protocol in ("openai_images", "openai_image", "openai_chat_image") or req.mode in ("text2image", "ref2image", "image_edit", "ecommerce"):
             return self._run_images(req, progress_cb)
         raise ValueError(f"Unsupported OpenAI protocol: {protocol}")
 
@@ -86,7 +86,7 @@ class OpenAIProviderAdapter(BaseProviderAdapter):
             size = {"16:9": "1792x1024", "9:16": "1024x1792"}.get(req.aspect_ratio, "1024x1024")
 
         t0 = time.time()
-        if req.reference_images and req.mode in ("image_edit", "ecommerce"):
+        if req.reference_images and req.mode in ("image_edit", "ref2image", "ecommerce"):
             url = provider_registry.resolve_endpoint(self.variant, self.credentials, "image_edit")
             headers = self._build_headers(json_content=False)
             if progress_cb:

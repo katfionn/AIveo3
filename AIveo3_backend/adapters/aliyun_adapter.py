@@ -79,9 +79,9 @@ class AliyunBailianAdapter(BaseProviderAdapter):
                 req, model_meta, poll_interval, timeout_sec, progress_cb
             )
         # Mode-first safety guard: video modes (e.g. happywan text2video) MUST route to _run_video
-        if req.mode in ("text2video", "img2video", "video_edit", "tvc") or protocol == "dashscope_video" or model_meta.get("media_type") == "video":
+        if req.mode in ("text2video", "img2video", "first_last_frame", "ref2video", "video_edit", "video_extend", "tvc") or protocol == "dashscope_video" or model_meta.get("media_type") == "video":
             return self._run_video(req, poll_interval, timeout_sec, progress_cb)
-        if protocol in ("dashscope_image", "dashscope_image_edit") or req.mode in ("text2image", "image_edit", "ecommerce"):
+        if protocol in ("dashscope_image", "dashscope_image_edit") or req.mode in ("text2image", "ref2image", "image_edit", "ecommerce"):
             return self._run_image(req, protocol, poll_interval, timeout_sec, progress_cb)
         raise ValueError(f"Unsupported Aliyun Bailian protocol: {protocol}")
 
@@ -124,7 +124,7 @@ class AliyunBailianAdapter(BaseProviderAdapter):
         timeout_sec: int,
         progress_cb: Optional[Callable[[int, str], None]],
     ) -> GenerationResult:
-        if req.mode == "video_edit":
+        if req.mode in ("video_edit", "ref2video", "video_extend"):
             ep_key = "video_edit"
         elif req.reference_images:
             ep_key = "video_img2video"
@@ -141,7 +141,7 @@ class AliyunBailianAdapter(BaseProviderAdapter):
             inp["img_url"] = read_file_as_data_uri(req.reference_images[0])
         if req.last_frame_image:
             inp["last_frame_url"] = read_file_as_data_uri(req.last_frame_image)
-        if req.source_video_path and req.mode == "video_edit":
+        if req.source_video_path and req.mode in ("video_edit", "ref2video", "video_extend"):
             inp["video_url"] = read_file_as_data_uri(req.source_video_path)
 
         payload = {

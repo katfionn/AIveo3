@@ -60,7 +60,7 @@ class GoogleProviderAdapter(BaseProviderAdapter):
         if req.mode == "text_chat" or protocol == "gemini_chat":
             return self._run_gemini_chat(req, progress_cb)
         # Defensive routing: never route Gemini/Nano-Banana/Omni models to deprecated :predict
-        if req.mode in ("text2video", "img2video", "video_edit", "tvc") or "veo" in low_mid or protocol == "veo_predict":
+        if req.mode in ("text2video", "img2video", "first_last_frame", "ref2video", "video_edit", "video_extend", "tvc") or "veo" in low_mid or protocol == "veo_predict":
             return self._run_veo(req, poll_interval, timeout_sec, progress_cb)
         if "gemini" in low_mid or "nano-banana" in low_mid or "banana" in low_mid or "omni" in low_mid or protocol == "gemini_image":
             return self._run_gemini_image(req, progress_cb)
@@ -98,7 +98,7 @@ class GoogleProviderAdapter(BaseProviderAdapter):
         if req.last_frame_image:
             lb64, lmime = read_file_as_base64(req.last_frame_image)
             instance["lastFrame"] = {"bytesBase64Encoded": lb64, "mimeType": lmime}
-        if req.source_video_path and req.mode == "video_edit":
+        if req.source_video_path and req.mode in ("video_edit", "video_extend", "ref2video"):
             vb64, vmime = read_file_as_base64(req.source_video_path)
             instance["video"] = {"bytesBase64Encoded": vb64, "mimeType": vmime}
 
