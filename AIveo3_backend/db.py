@@ -77,6 +77,9 @@ def _run_schema_migrations(conn: sqlite3.Connection) -> None:
     _ensure_column(conn, "session_messages", "display_prompt", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "session_messages", "input_media_ids_json", "TEXT NOT NULL DEFAULT '[]'")
     _ensure_column(conn, "provider_accounts", "extra_config_json", "TEXT NOT NULL DEFAULT '{}'")
+    _ensure_column(conn, "media_assets", "asset_source", "TEXT NOT NULL DEFAULT 'generated'")
+    _ensure_column(conn, "media_assets", "hls_dir", "TEXT")
+    _ensure_column(conn, "media_assets", "hls_status", "TEXT NOT NULL DEFAULT ''")
 
 
 def init_db() -> None:
@@ -252,6 +255,7 @@ def init_db() -> None:
                 "task_timeout_sec": 600,
                 "thumbnail_max_width": 480,
                 "thumbnail_quality": 76,
+        "video_decode_mode": "hardware",
             },
         }
         now = utc_now_iso()

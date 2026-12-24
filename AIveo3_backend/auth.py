@@ -18,6 +18,7 @@ def get_jwt_secret() -> str:
     secret = os.getenv("JWT_SECRET") or os.getenv("AIVEO3_JWT_SECRET")
     if secret:
         return secret
+    # Persist a generated secret in system_settings so restarts keep tokens valid
     cfg = db.get_setting("auth_secret")
     if cfg.get("secret"):
         return cfg["secret"]
@@ -79,6 +80,35 @@ def create_access_token(user: Dict[str, Any], expire_hours: int = 72) -> str:
         "exp": int((now + timedelta(hours=expire_hours)).timestamp()),
     }
     return jwt.encode(payload, get_jwt_secret(), algorithm="HS256")
+
+
+
+GUEST_USER = {
+    "id": "guest",
+    "username": "guest",
+    "role": "guest",
+    "display_name": "访客体验",
+    "is_active": True,
+}
+
+
+def create_guest_token(expire_hours: int = 24) -> str:
+    return create_access_token(GUEST_USER, expire_hours=expire_hours)
+
+
+def get_showcase_user_id() -> Optional[str]:
+    """Return primary admin user id for read-only guest showcase viewing."""
+    with db.db_session() as conn:
+        row = conn.execute(
+            "SELECT id FROM users WHERE role = 'admin' AND is_active = 1 ORDER BY created_at ASC LIMIT 1"
+        ).fetchone()
+    return row["id"] if row else None
+
+
+def get_effective_read_user_id(user: Dict[str, Any]) -> str:
+    if user.get("role") == "guest":
+        return get_showcase_user_id() or user["id"]
+    return user["id"]
 
 
 def verify_access_token(token: str) -> Optional[Dict[str, Any]]:
@@ -155,7 +185,10 @@ def login_required(fn):
         payload = verify_access_token(token)
         if not payload:
             return jsonify({"error": "登录令牌无效或已过期", "code": "INVALID_TOKEN"}), 401
-        user = get_user_by_id(payload["sub"])
+        if payload.get("role") == "guest":
+            user = dict(GUEST_USER)
+        else:
+            user = get_user_by_id(payload["sub"])
         if not user:
             return jsonify({"error": "账号不存在或已被禁用", "code": "USER_DISABLED"}), 401
         g.current_user = user

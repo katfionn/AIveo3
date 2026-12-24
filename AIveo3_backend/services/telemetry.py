@@ -163,6 +163,8 @@ def query_api_logs(
     )
     res["page"] = page
     res["limit"] = limit
+    res["page_size"] = limit
+    res["total_pages"] = max(1, math.ceil((res.get("total") or 0) / max(1, limit)))
     return res
 
 

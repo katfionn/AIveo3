@@ -52,7 +52,7 @@ def submit_task(
     if not model_meta:
         raise ValueError(f"模型「{model_id}」当前不可用，请联系管理员在后台重新拉取模型列表")
 
-    if mode not in model_meta.get("capabilities", []):
+    if not provider_registry._capability_matches(model_meta.get("capabilities", []), mode):
         raise ValueError(f"模型 {model_id} 不支持当前功能模式 ({mode})")
 
     task_id = str(uuid.uuid4())
