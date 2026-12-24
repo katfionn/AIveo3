@@ -1,9 +1,10 @@
-/* Application bootstrap, PWA registration/install prompt, morphing top bar, and zero-flash view routing */
+/* Application bootstrap, guest experience mode, PWA registration, morphing top bar, and zero-flash view routing */
 
 (function () {
   const { request, setToken, toast, invalidateCache } = window.AIVeo3API;
   let currentUser = null;
   let currentView = "studio";
+  let videoDecodeMode = "hardware";
   let deferredInstallPrompt = null;
   let scrollRaf = null;
 
@@ -50,7 +51,6 @@
     if (currentView === "studio") {
       if (brand) brand.classList.toggle("hidden", scrolled);
       if (scrolledTitle) scrolledTitle.classList.toggle("hidden", !scrolled);
-      // Hide top-bar "+ 新会话 | 历史" when at top (where waterfall header already shows title & controls)
       if (topSplitPill) topSplitPill.classList.toggle("top-pill-hidden", !scrolled);
       if (mobileNewBtn) mobileNewBtn.classList.toggle("top-pill-hidden", !scrolled);
     } else {
@@ -84,27 +84,40 @@
   }
 
   function showLogin() {
+    currentUser = null;
+    if (window.AIVeo3Player && window.AIVeo3Player.destroyActive) {
+      window.AIVeo3Player.destroyActive();
+    }
     document.getElementById("login-view").classList.remove("hidden");
     document.getElementById("app-shell").classList.add("hidden");
   }
 
-  function showApp(user, siteName) {
+  function showApp(user, siteName, generalCfg = null) {
     currentUser = user;
+    if (generalCfg && generalCfg.video_decode_mode) {
+      videoDecodeMode = generalCfg.video_decode_mode;
+    }
     document.getElementById("login-view").classList.add("hidden");
     document.getElementById("app-shell").classList.remove("hidden");
     document.getElementById("site-title").textContent = siteName || "AIVeo3 Studio";
 
     const displayName = user.display_name || user.username;
-    const roleText = user.role === "admin" ? "管理员" : "创作者";
+    const roleText = user.role === "admin" ? "管理员" : user.role === "guest" ? "访客只读" : "创作者";
     document.getElementById("user-display-name").textContent = displayName;
-    document.getElementById("user-avatar").textContent = (user.username || "U")[0].toUpperCase();
+    document.getElementById("user-avatar").textContent = user.role === "guest" ? "访" : (user.username || "U")[0].toUpperCase();
     document.getElementById("user-role-badge").textContent = roleText;
     document.getElementById("dd-user-name").textContent = displayName;
     document.getElementById("dd-user-role").textContent = roleText;
 
+    const logoutLabel = document.querySelector("#logout-btn .dd-item-inner span");
+    if (logoutLabel) {
+      logoutLabel.textContent = user.role === "guest" ? "登录正式账号" : "退出登录";
+    }
+
     const isAdmin = user.role === "admin";
     document.getElementById("nav-admin-btn").classList.toggle("hidden", !isAdmin);
     document.getElementById("drawer-admin-btn").classList.toggle("hidden", !isAdmin);
+    document.body.classList.toggle("is-guest-mode", user.role === "guest");
     switchView("studio");
   }
 
@@ -138,7 +151,6 @@
     const composerDock = document.getElementById("morph-composer");
     const scrollLatestBtn = document.getElementById("scroll-latest-btn");
 
-    // Zero-blank-flash direct DOM toggle
     studioEl.classList.toggle("hidden", view !== "studio");
     portfolioEl.classList.toggle("hidden", view !== "portfolio");
     adminEl.classList.toggle("hidden", view !== "admin");
@@ -159,6 +171,11 @@
       window.scrollTo({ top: 0, behavior: "instant" });
       syncTopBar();
     } else if (view === "studio") {
+      // If returning from Admin console, force-refresh Studio models so newly saved configs appear immediately
+      if (prevView === "admin" && window.AIVeo3Studio && window.AIVeo3Studio.refreshModels) {
+        invalidateCache("/api/models");
+        window.AIVeo3Studio.refreshModels(true);
+      }
       if (window.AIVeo3Studio && window.AIVeo3Studio.scrollToLatest) {
         window.AIVeo3Studio.scrollToLatest("instant");
       }
@@ -168,11 +185,21 @@
 
   function openLogoutModal() {
     closeDropdown();
+    if (currentUser && currentUser.role === "guest") {
+      redirectGuestToLogin();
+      return;
+    }
     document.getElementById("logout-modal").classList.remove("hidden");
   }
 
   function closeLogoutModal() {
     document.getElementById("logout-modal").classList.add("hidden");
+  }
+
+  function redirectGuestToLogin() {
+    invalidateCache();
+    setToken("");
+    showLogin();
   }
 
   async function bootstrap() {
@@ -221,6 +248,28 @@
       showLogin();
     };
 
+    // Guest Experience Login Button
+    const guestBtn = document.getElementById("guest-login-btn");
+    if (guestBtn) {
+      guestBtn.onclick = async () => {
+        guestBtn.disabled = true;
+        guestBtn.textContent = "正在进入访客模式...";
+        try {
+          const res = await request("/api/auth/guest", { method: "POST" });
+          invalidateCache();
+          setToken(res.token);
+          showApp(res.user, "AIVeo3 Studio");
+          await window.AIVeo3Studio.init();
+          toast("已进入访客体验模式（只读浏览，编辑或生成需登录正式账号）");
+        } catch (err) {
+          toast(err.message, true);
+        } finally {
+          guestBtn.disabled = false;
+          guestBtn.textContent = "访客体验";
+        }
+      };
+    }
+
     document.getElementById("login-form").onsubmit = async (e) => {
       e.preventDefault();
       const btn = document.getElementById("login-submit-btn");
@@ -249,7 +298,7 @@
 
     try {
       const me = await request("/api/auth/me");
-      showApp(me.user, me.site_name);
+      showApp(me.user, me.site_name, me.general);
       await window.AIVeo3Studio.init();
     } catch (_err) {
       showLogin();
@@ -260,6 +309,18 @@
     switchView,
     syncTopBar,
     triggerPwaInstall,
+    isGuest() {
+      return Boolean(currentUser && currentUser.role === "guest");
+    },
+    getVideoDecodeMode() {
+      return videoDecodeMode;
+    },
+    setVideoDecodeMode(mode) {
+      if (mode === "hardware" || mode === "software") {
+        videoDecodeMode = mode;
+      }
+    },
+    redirectGuestToLogin,
     handleUnauthorized() {
       invalidateCache();
       setToken("");

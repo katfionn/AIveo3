@@ -1,0 +1,642 @@
+/* ==========================================================================
+   AIVeo3 v2.6.0 — Obsidian-Glass UI Upgrade Stylesheet
+   Covers:
+   - Top bar split-pill vertical centering
+   - Unified modal close icon button (.modal-close-icon-btn)
+   - Tight aspect-hugging AI waterfall cards + external top meta row
+   - Media-overlay top-right download button + icon-only copy button
+   - Compact aspect-hugging media lightbox + HLS.js player transitions
+   - 2x3 scrollable model card popover + @ mention asset picker & chips
+   - Server pagination bar (.og-pagination)
+   - Login guest button & Admin General Settings decode mode cards
+   ========================================================================== */
+
+/* 1. Top Bar & Header Split Pill Vertical Centering */
+.split-oval-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+}
+.split-oval-pill .split-pill-left,
+.split-oval-pill .split-pill-right {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  line-height: 1;
+  padding-top: 0;
+  padding-bottom: 0;
+  gap: 6px;
+}
+.split-oval-pill .split-divider {
+  align-self: center;
+  height: 16px;
+}
+
+/* 2. Unified Modal & Popover Close Icon Button */
+.modal-close-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-secondary, #94a3b8);
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease, transform 0.16s ease;
+  padding: 0;
+}
+.modal-close-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: var(--text-primary, #f8fafc);
+}
+.modal-close-icon-btn:active {
+  transform: scale(0.94);
+}
+
+/* 3. Waterfall AI Card: External Top Meta Row + Tight Aspect-Hugging Width */
+.ai-bubble-col {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: min(560px, 92%);
+  width: fit-content;
+}
+.ai-bubble-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding-left: 2px;
+  font-size: 11px;
+  color: var(--text-secondary, #94a3b8);
+}
+.ai-ext-time {
+  color: var(--text-primary, #e2e8f0);
+  font-size: 11px;
+}
+.ai-ext-dur {
+  color: var(--text-secondary, #94a3b8);
+  font-size: 11px;
+}
+
+.ai-media-card {
+  width: fit-content !important;
+  min-width: 240px;
+  max-width: min(560px, 100%) !important;
+  display: inline-flex;
+  flex-direction: column;
+}
+.ai-media-card .ai-card-header {
+  margin-bottom: 8px;
+  padding-bottom: 0;
+  gap: 8px;
+}
+.ai-media-frame-wrap {
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+}
+.ai-media-frame {
+  position: relative;
+  width: auto !important;
+  max-width: min(520px, 84vw) !important;
+  max-height: 440px;
+  height: auto;
+  overflow: hidden;
+  border-radius: 14px;
+}
+.ai-media-frame.is-loading {
+  width: min(420px, 78vw) !important;
+}
+.ai-media-frame > img {
+  display: block;
+  width: auto !important;
+  height: auto !important;
+  max-width: min(520px, 84vw);
+  max-height: 440px;
+  object-fit: contain !important;
+}
+
+/* Top-Right Translucent Media-Overlay Download Button (matches bottom-left .media-corner-edit-btn) */
+.media-corner-download-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(8, 12, 24, 0.58);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #f8fafc;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease, transform 0.16s ease;
+}
+.media-corner-download-btn:hover {
+  background: rgba(37, 99, 235, 0.72);
+  border-color: rgba(147, 197, 253, 0.55);
+  transform: translateY(-1px);
+}
+.media-corner-download-btn .ui-ico {
+  width: 17px;
+  height: 17px;
+}
+
+/* Icon-only Copy Prompt Button */
+.copy-icon-only-btn {
+  width: 32px;
+  height: 30px;
+  padding: 0 !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 4. Compact Aspect-Hugging Media Lightbox */
+.media-lightbox-dialog {
+  width: fit-content !important;
+  min-width: min(360px, 92vw);
+  max-width: min(92vw, 1060px) !important;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+}
+.media-lightbox-dialog .modal-media-body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: rgba(4, 7, 16, 0.72);
+  border-radius: 14px;
+  overflow: hidden;
+  min-height: 200px;
+  max-height: 74vh;
+}
+.media-lightbox-dialog .modal-media-body > img,
+.media-lightbox-dialog .modal-media-body > video {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: min(86vw, 980px);
+  max-height: 72vh;
+  object-fit: contain;
+}
+
+/* 5. HLS.js Obsidian Video Player & Smooth Transition */
+.obsidian-player {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #040711;
+  border-radius: 14px;
+  overflow: hidden;
+  min-width: min(320px, 84vw);
+  max-width: min(86vw, 980px);
+  max-height: 72vh;
+}
+.obsidian-player-video,
+.obsidian-player-canvas {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: min(86vw, 980px);
+  max-height: 72vh;
+  opacity: 0;
+  transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.obsidian-player.is-ready .obsidian-player-video,
+.obsidian-player.is-ready .obsidian-player-canvas {
+  opacity: 1;
+}
+.obsidian-player-poster {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: blur(2px) brightness(0.84);
+  transition: opacity 0.32s ease;
+  pointer-events: none;
+  z-index: 2;
+}
+.obsidian-player.is-ready .obsidian-player-poster {
+  opacity: 0;
+}
+.obsidian-player-loader {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: rgba(5, 9, 20, 0.38);
+  z-index: 3;
+  transition: opacity 0.26s ease;
+  pointer-events: none;
+}
+.obsidian-player.is-ready .obsidian-player-loader {
+  opacity: 0;
+}
+.obsidian-spinner {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(255, 255, 255, 0.16);
+  border-top-color: #60a5fa;
+  animation: og-spin 0.78s linear infinite;
+}
+@keyframes og-spin {
+  to { transform: rotate(360deg); }
+}
+.obsidian-player-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 4;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-family: var(--font-mono, monospace);
+  background: rgba(6, 10, 22, 0.64);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #cbd5e1;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
+/* 6. 2x3 Scrollable Model Card Popover */
+.model-trigger-pill {
+  max-width: 210px;
+}
+.model-trigger-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 164px;
+  display: inline-block;
+}
+.model-card-popover {
+  width: min(460px, 92vw);
+  padding: 14px;
+  z-index: 1200;
+}
+.model-card-grid-2x3 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  max-height: 258px; /* 3 visible rows (~78px each + gaps), scrollable */
+  overflow-y: auto;
+  padding-right: 4px;
+  margin-top: 10px;
+}
+.model-card-tile {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 74px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-primary, #f8fafc);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.14s ease;
+}
+.model-card-tile:hover {
+  background: rgba(59, 130, 246, 0.12);
+  border-color: rgba(96, 165, 250, 0.42);
+}
+.model-card-tile.active {
+  background: rgba(37, 99, 235, 0.22);
+  border-color: rgba(96, 165, 250, 0.72);
+  box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.25) inset;
+}
+.mct-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.mct-name {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mct-check {
+  color: #60a5fa;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.mct-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-secondary, #94a3b8);
+}
+.mct-provider {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mct-spec {
+  font-size: 10px;
+  opacity: 0.85;
+  flex-shrink: 0;
+}
+
+/* 7. @ Mention Asset Picker Popover & Numbered Chips */
+.at-mention-popover {
+  width: min(320px, 90vw);
+  padding: 10px;
+  z-index: 1250;
+}
+.at-mention-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: var(--text-secondary, #94a3b8);
+  margin-bottom: 8px;
+}
+.at-mention-search-input {
+  width: 100%;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text-primary, #f8fafc);
+  font-size: 13px;
+}
+.at-mention-body {
+  max-height: 260px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.at-mention-group-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary, #94a3b8);
+  padding: 6px 6px 2px;
+}
+.at-mention-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-primary, #f8fafc);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+.at-mention-item:hover {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+.at-mention-thumb {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.06);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.at-mention-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.at-mention-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.at-mention-name {
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.at-mention-sub {
+  font-size: 11px;
+  color: var(--text-secondary, #94a3b8);
+}
+.at-mention-badge {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.22);
+  color: #93c5fd;
+  flex-shrink: 0;
+}
+
+.mention-thumb-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 3px 8px 3px 4px;
+  border-radius: 10px;
+  border: 1px solid rgba(96, 165, 250, 0.36);
+  background: rgba(30, 58, 138, 0.24);
+  color: #e0f2fe;
+  font-size: 12px;
+}
+.mention-chip-idx {
+  position: absolute;
+  top: -5px;
+  left: -5px;
+  width: 17px;
+  height: 17px;
+  border-radius: 999px;
+  background: #3b82f6;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+.mention-thumb-chip img {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  object-fit: cover;
+}
+.mention-chip-tag {
+  font-size: 12px;
+  font-weight: 600;
+}
+.mention-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #e2e8f0;
+  cursor: pointer;
+  padding: 0;
+}
+.mention-chip-remove:hover {
+  background: rgba(239, 68, 68, 0.55);
+}
+
+/* 8. Obsidian-Glass Pagination Component (.og-pagination) */
+.og-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.og-page-meta {
+  font-size: 12.5px;
+  color: var(--text-secondary, #94a3b8);
+}
+.og-page-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.og-page-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-primary, #e2e8f0);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+.og-page-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+.og-page-btn.active {
+  background: rgba(37, 99, 235, 0.85);
+  border-color: rgba(96, 165, 250, 0.8);
+  color: #fff;
+  font-weight: 600;
+}
+.og-page-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+.og-page-ellipsis {
+  padding: 0 4px;
+  color: var(--text-secondary, #94a3b8);
+  font-size: 13px;
+}
+
+/* 9. Login Guest Experience Button */
+.login-guest-btn {
+  margin-top: 2px;
+  height: 44px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-secondary, #cbd5e1);
+  font-weight: 500;
+}
+.login-guest-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #fff;
+  border-color: rgba(96, 165, 250, 0.45);
+}
+
+/* 10. Admin General Settings — Performance & Decode Mode Cards */
+.decode-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}
+.decode-option-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+.decode-option-card:hover {
+  border-color: rgba(96, 165, 250, 0.4);
+  background: rgba(59, 130, 246, 0.08);
+}
+.decode-option-card.active {
+  border-color: rgba(96, 165, 250, 0.78);
+  background: rgba(37, 99, 235, 0.18);
+}
+.decode-option-card input[type="radio"] {
+  margin-top: 3px;
+  accent-color: #3b82f6;
+}
+.decode-option-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary, #f8fafc);
+  margin-bottom: 4px;
+}
+.decode-option-desc {
+  font-size: 12px;
+  color: var(--text-secondary, #94a3b8);
+  line-height: 1.5;
+}
+
+@media (max-width: 720px) {
+  .model-card-grid-2x3,
+  .decode-mode-grid {
+    grid-template-columns: 1fr;
+  }
+  .og-pagination {
+    justify-content: center;
+  }
+}
