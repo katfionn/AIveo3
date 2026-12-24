@@ -16,10 +16,11 @@
   <link rel="icon" type="image/png" href="/assets/logo.png" />
   <link rel="shortcut icon" type="image/png" href="/assets/logo.png" />
   <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/styles/obsidian-tokens.css?v=2.5.0" />
-  <link rel="preload" href="/styles/glass-theme.css?v=2.5.0" as="style" />
-  <link rel="stylesheet" href="/styles/glass-theme.css?v=2.5.0" />
-  <link rel="stylesheet" href="/styles/v250-polish.css?v=2.5.0" />
+  <link rel="stylesheet" href="/styles/obsidian-tokens.css?v=2.6.0" />
+  <link rel="preload" href="/styles/glass-theme.css?v=2.6.0" as="style" />
+  <link rel="stylesheet" href="/styles/glass-theme.css?v=2.6.0" />
+  <link rel="stylesheet" href="/styles/v250-polish.css?v=2.6.0" />
+  <link rel="stylesheet" href="/styles/v260-upgrade.css?v=2.6.0" />
 </head>
 <body>
   <!-- GPU-Composited Volumetric Ray-Traced Ambient Backdrop -->
@@ -55,6 +56,7 @@
           <input id="login-password" type="password" class="glass-input login-input" placeholder="请输入登录密码" autocomplete="current-password" required />
         </div>
         <button type="submit" id="login-submit-btn" class="btn-primary btn-block login-submit-btn">登录工作台</button>
+        <button type="button" id="guest-login-btn" class="btn-ghost btn-block login-guest-btn">访客体验</button>
       </form>
     </div>
   </section>
@@ -259,10 +261,12 @@
                 </div>
 
                 <div class="composer-strip-right">
-                  <!-- Model Selector Pill (Desktop only — single source of truth) -->
-                  <div class="model-select-pill desktop-only">
-                    <select id="model-select" class="glass-select compact-select" data-drop="up" aria-label="选择模型"></select>
-                  </div>
+                  <!-- Model Selector Trigger Pill (Opens 2x3 Scrollable Card Popover) -->
+                  <button type="button" id="composer-model-btn" class="composer-ctl-pill model-trigger-pill" aria-haspopup="dialog" aria-expanded="false" title="选择生成模型">
+                    <span id="composer-model-label" class="model-trigger-label">加载模型...</span>
+                    <svg class="ui-ico ui-ico-xs ctl-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+                  </button>
+                  <select id="model-select" class="hidden" aria-hidden="true"></select>
 
                   <!-- Color Palette Picker Pill -->
                   <button type="button" id="composer-palette-btn" class="composer-ctl-pill palette-trigger-pill" title="选择或自定义画面调色盘">
@@ -350,6 +354,7 @@
           <button class="admin-nav-btn" data-tab="media" type="button">媒体资源库</button>
           <button class="admin-nav-btn" data-tab="webdav" type="button">WebDAV 挂载存储</button>
           <button class="admin-nav-btn" data-tab="users" type="button">用户账号管理</button>
+          <button class="admin-nav-btn" data-tab="general" type="button">通用设置</button>
         </nav>
       </aside>
 
@@ -436,6 +441,16 @@
         <div class="aosp-group">
           <div class="aosp-group-label">显示与应用体验</div>
           <div class="aosp-card glass-card">
+            <button class="aosp-row" data-aosp-tab="general" type="button">
+              <span class="aosp-icon aosp-icon-blue">
+                <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              </span>
+              <span class="aosp-row-text">
+                <span class="aosp-row-title">通用设置与性能优化</span>
+                <span class="aosp-row-sub">站点名称、视频硬/软解码与缩略图策略</span>
+              </span>
+              <span class="aosp-chevron">›</span>
+            </button>
             <button class="aosp-row" id="aosp-eco-toggle-row" type="button">
               <span class="aosp-icon aosp-icon-teal">
                 <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.7 4.6a2 2 0 0 0 1.2 1.2L19.5 10.5l-4.6 1.7a2 2 0 0 0-1.2 1.2L12 18l-1.7-4.6a2 2 0 0 0-1.2-1.2L4.5 10.5l4.6-1.7a2 2 0 0 0 1.2-1.2L12 3z"/></svg>
@@ -472,6 +487,30 @@
     </main>
   </div>
 
+  <!-- Portal Popover 0: 2x3 Scrollable Model Card Picker -->
+  <div id="composer-model-backdrop" class="sheet-backdrop hidden"></div>
+  <div id="composer-model-popover" class="composer-popover model-card-popover glass-card hidden" role="dialog" aria-label="选择生成模型">
+    <div class="popover-header">
+      <div>
+        <div class="popover-title">选择生成模型</div>
+        <div class="popover-sub" id="model-popover-sub">已按当前创作模式自动过滤可用模型</div>
+      </div>
+      <button type="button" id="composer-model-close" class="modal-close-icon-btn" aria-label="关闭模型选择">
+        <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div id="composer-model-grid" class="model-card-grid-2x3"></div>
+  </div>
+
+  <!-- Portal Popover: @ Mention Asset Picker -->
+  <div id="at-mention-popover" class="composer-popover at-mention-popover glass-card hidden" role="dialog" aria-label="引用素材">
+    <div class="at-mention-search-wrap">
+      <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input id="at-mention-search" type="search" class="at-mention-search-input" placeholder="搜索素材文件名..." autocomplete="off" />
+    </div>
+    <div id="at-mention-body" class="at-mention-body"></div>
+  </div>
+
   <!-- Portal Popover 1: Submode Picker Menu -->
   <div id="composer-submode-popover" class="composer-popover glass-card hidden" role="menu" aria-label="切换创作模式">
     <div class="popover-head-label">选择创作功能</div>
@@ -486,7 +525,7 @@
         <div class="popover-title">参数设置</div>
         <div class="popover-sub" id="settings-popover-sub">画幅比例、时长与模型配置</div>
       </div>
-      <button type="button" id="composer-settings-close" class="btn-ghost btn-xs" aria-label="关闭设置">
+      <button type="button" id="composer-settings-close" class="modal-close-icon-btn" aria-label="关闭设置">
         <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
       </button>
     </div>
@@ -504,7 +543,7 @@
           <button type="button" class="palette-tab-btn" data-ptab="mine">我的配色</button>
         </div>
       </div>
-      <button type="button" id="palette-close-btn" class="btn-ghost btn-xs" aria-label="关闭调色盘">
+      <button type="button" id="palette-close-btn" class="modal-close-icon-btn" aria-label="关闭调色盘">
         <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
       </button>
     </div>
@@ -536,7 +575,7 @@
           <h3 id="template-modal-title">视频创作模板</h3>
           <span id="template-modal-sub" class="muted-text">选择风格与画幅组合，直接填写核心内容即可生成</span>
         </div>
-        <button id="template-modal-close" class="btn-ghost btn-sm" type="button" aria-label="关闭模板弹窗">
+        <button id="template-modal-close" class="modal-close-icon-btn" type="button" aria-label="关闭模板弹窗">
           <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
         </button>
       </div>
@@ -592,15 +631,14 @@
 
   <!-- Media Lightbox Modal -->
   <div id="media-modal" class="modal-backdrop hidden">
-    <div class="glass-card modal-dialog modal-lg">
+    <div class="glass-card modal-dialog media-lightbox-dialog">
       <div class="modal-header">
         <div>
-          <h3 id="modal-media-title">高清媒体预览</h3>
+          <h3 id="modal-media-title">图片预览</h3>
           <span id="modal-media-meta" class="muted-text"></span>
         </div>
-        <button id="modal-close-btn" class="btn-ghost btn-sm" type="button">
-          <span>关闭</span>
-          <svg class="ui-ico ui-ico-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        <button id="modal-close-btn" class="modal-close-icon-btn" type="button" aria-label="关闭预览">
+          <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
         </button>
       </div>
       <div id="modal-media-body" class="modal-media-body"></div>
@@ -619,9 +657,8 @@
           <h3>画布局部编辑 · Mask Studio</h3>
           <span id="mask-editor-sub" class="muted-text" style="font-size:12px;">涂抹需要重绘的区域（蓝紫色高亮区域即为重绘蒙版）</span>
         </div>
-        <button id="mask-editor-close-btn" class="btn-ghost btn-sm" type="button">
-          <span>关闭</span>
-          <svg class="ui-ico ui-ico-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        <button id="mask-editor-close-btn" class="modal-close-icon-btn" type="button" aria-label="关闭画布编辑">
+          <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
         </button>
       </div>
       <div class="mask-canvas-stage" id="mask-canvas-stage">
@@ -671,7 +708,7 @@
         <h3 id="log-modal-title">调用日志详情</h3>
         <div style="display:flex;gap:10px;">
           <button id="log-raw-toggle-btn" class="btn-ghost btn-sm" type="button">原始 JSON</button>
-          <button id="log-modal-close" class="btn-ghost btn-sm" type="button">关闭</button>
+          <button id="log-modal-close" class="modal-close-icon-btn" type="button" aria-label="关闭日志详情"><svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
         </div>
       </div>
       <div id="log-modal-structured" class="log-structured-body"></div>
@@ -684,7 +721,7 @@
     <div class="glass-card modal-dialog modal-sm">
       <div class="modal-header">
         <h3>确认退出登录？</h3>
-        <button id="logout-cancel-x" class="btn-ghost btn-xs" type="button" aria-label="取消">
+        <button id="logout-cancel-x" class="modal-close-icon-btn" type="button" aria-label="关闭">
           <svg class="ui-ico ui-ico-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
         </button>
       </div>
@@ -704,7 +741,7 @@
           <h3 id="pe-modal-title">编辑服务商配置</h3>
           <span id="pe-modal-sub" class="muted-text">修改接口凭证、高级连接参数及单模型能力与费用映射</span>
         </div>
-        <button id="pe-close-btn" class="btn-ghost btn-sm" type="button">关闭</button>
+        <button id="pe-close-btn" class="modal-close-icon-btn" type="button" aria-label="关闭服务商编辑"><svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
       </div>
       <div class="pe-tabs" id="pe-tabs" role="tablist">
         <button type="button" class="pe-tab-btn active" data-pe-tab="basic">基础与凭证</button>
@@ -724,12 +761,14 @@
     </div>
   </div>
 
-  <script defer src="/js/icons.js?v=2.5.0"></script>
-  <script defer src="/js/glass-ui.js?v=2.5.0"></script>
-  <script defer src="/js/raytrace.js?v=2.5.0"></script>
-  <script defer src="/js/api.js?v=2.5.0"></script>
-  <script defer src="/js/studio.js?v=2.5.0"></script>
-  <script defer src="/js/admin.js?v=2.5.0"></script>
-  <script defer src="/js/main.js?v=2.5.0"></script>
+  <script defer src="/js/icons.js?v=2.6.0"></script>
+  <script defer src="/js/glass-ui.js?v=2.6.0"></script>
+  <script defer src="/js/raytrace.js?v=2.6.0"></script>
+  <script defer src="/js/api.js?v=2.6.0"></script>
+  <script defer src="/vendor/hls.min.js?v=1.5.18" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js';document.head.appendChild(s);"></script>
+  <script defer src="/js/video-player.js?v=2.6.0"></script>
+  <script defer src="/js/studio.js?v=2.6.0"></script>
+  <script defer src="/js/admin.js?v=2.6.0"></script>
+  <script defer src="/js/main.js?v=2.6.0"></script>
 </body>
 </html>
