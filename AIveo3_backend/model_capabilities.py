@@ -14,18 +14,22 @@ from typing import Any, Dict, List, Optional
 CORE_CAPABILITIES = [
     {"id": "text2video", "label": "文生视频", "en_label": "Text to Video", "media_type": "video"},
     {"id": "img2video", "label": "图生视频", "en_label": "Image to Video", "media_type": "video"},
-    {"id": "video_edit", "label": "视频编辑", "en_label": "Video Edit / Extend", "media_type": "video"},
+    {"id": "first_last_frame", "label": "首尾帧生视频", "en_label": "First & Last Frame", "media_type": "video"},
+    {"id": "ref2video", "label": "参考生视频", "en_label": "Reference to Video", "media_type": "video"},
+    {"id": "video_edit", "label": "视频编辑", "en_label": "Video Edit", "media_type": "video"},
+    {"id": "video_extend", "label": "视频续写", "en_label": "Video Extend", "media_type": "video"},
     {"id": "text2image", "label": "文生图", "en_label": "Text to Image", "media_type": "image"},
+    {"id": "ref2image", "label": "参考生图", "en_label": "Reference to Image", "media_type": "image"},
     {"id": "image_edit", "label": "图片编辑", "en_label": "Image Edit", "media_type": "image"},
-    {"id": "text_chat", "label": "文本对话", "en_label": "Text Chat", "media_type": "text"},
+    {"id": "text_chat", "label": "上下文文本模型", "en_label": "Context Router LLM", "media_type": "text"},
 ]
 
 CORE_CAPABILITY_IDS = {c["id"] for c in CORE_CAPABILITIES}
 
 # Template modes map transparently to core capabilities
 TEMPLATE_CAPABILITY_MAP: Dict[str, List[str]] = {
-    "tvc": ["text2video", "img2video"],
-    "ecommerce": ["text2image", "image_edit"],
+    "tvc": ["text2video", "img2video", "first_last_frame", "ref2video"],
+    "ecommerce": ["text2image", "ref2image", "image_edit"],
 }
 
 
@@ -127,10 +131,16 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
 
     # 1. Google Veo (Video — all Veo 2/3/3.1 models support t2v, i2v & video_edit/extend)
     if "veo" in low:
-        is_veo3 = "3.1" in low or "3.0" in low or "veo-3" in low
+        is_veo31 = "3.1" in low
+        is_veo3 = is_veo31 or "3.0" in low or "veo-3" in low
+        veo_caps = (
+            ["text2video", "img2video", "first_last_frame", "ref2video", "video_edit", "video_extend"]
+            if is_veo31
+            else ["text2video", "img2video", "video_extend"]
+        )
         return _base_profile(
             media_type="video",
-            capabilities=["text2video", "img2video", "video_edit"],
+            capabilities=veo_caps,
             protocol="veo_predict" if vendor == "google" else "openai_video",
             aspect_ratios=["16:9", "9:16"],
             durations=[4, 6, 8] if is_veo3 else [5, 8],
@@ -160,7 +170,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
     if ("gemini" in low and ("image" in low or "nano-banana" in low or "banana" in low or "omni" in low or "flash-exp-image" in low)) or "nano-banana" in low:
         return _base_profile(
             media_type="image",
-            capabilities=["text2image", "image_edit"],
+            capabilities=["text2image", "ref2image", "image_edit"],
             protocol="gemini_image" if vendor == "google" else "openai_chat_image",
             aspect_ratios=["1:1", "3:4", "4:3", "4:5", "9:16", "16:9"],
             supports_negative_prompt=False,
@@ -174,7 +184,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
     if "sora" in low:
         return _base_profile(
             media_type="video",
-            capabilities=["text2video", "img2video", "video_edit"],
+            capabilities=["text2video", "img2video", "ref2video", "video_edit", "video_extend"],
             protocol="openai_video",
             aspect_ratios=["16:9", "9:16", "1:1"],
             durations=[4, 8, 12] if "sora-2" in low else [5, 10, 15, 20],
@@ -188,7 +198,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
     if "gpt-image" in low or "chatgpt-image" in low:
         return _base_profile(
             media_type="image",
-            capabilities=["text2image", "image_edit"],
+            capabilities=["text2image", "ref2image", "image_edit"],
             protocol="openai_image",
             aspect_ratios=["1:1", "3:2", "2:3"],
             supports_negative_prompt=False,
@@ -222,7 +232,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
             can_edit = any(k in low for k in ("edit", "i2i", "inpaint", "x-v1", "wan2.7-image", "wan2.6-image", "wan2.5-i2i"))
             return _base_profile(
                 media_type="image",
-                capabilities=["text2image", "image_edit"] if can_edit else ["text2image"],
+                capabilities=["text2image", "ref2image", "image_edit"] if can_edit else ["text2image"],
                 protocol="dashscope_image" if vendor == "aliyun" else "openai_image",
                 aspect_ratios=["1:1", "3:4", "4:3", "9:16", "16:9"],
                 supports_negative_prompt=True,
@@ -232,16 +242,20 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
                 estimated_cost_usd=0.03,
             )
         # Video Wan / HappyWan
-        if any(k in low for k in ("v2v", "vace", "r2v", "video-edit", "edit")):
-            caps = ["video_edit", "img2video", "text2video"]
+        if "happywan" in low:
+            caps = ["text2video", "img2video", "first_last_frame", "ref2video", "video_edit"]
+        elif any(k in low for k in ("v2v", "vace", "video-edit", "edit")):
+            caps = ["ref2video", "video_edit"]
+        elif "r2v" in low:
+            caps = ["ref2video"]
         elif "kf2v" in low:
-            caps = ["img2video", "video_edit"]
+            caps = ["img2video", "first_last_frame"]
         elif "i2v" in low:
-            caps = ["img2video", "text2video", "video_edit"] if "happywan" in low else ["img2video", "video_edit"]
+            caps = ["img2video", "first_last_frame"]
         elif "t2v" in low:
             caps = ["text2video"]
         else:
-            caps = ["text2video", "img2video", "video_edit"]
+            caps = ["text2video", "img2video", "first_last_frame", "ref2video", "video_edit"]
         return _base_profile(
             media_type="video",
             capabilities=caps,
@@ -258,7 +272,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
         can_edit = "edit" in low
         return _base_profile(
             media_type="image",
-            capabilities=["text2image", "image_edit"] if can_edit else ["text2image"],
+            capabilities=["ref2image", "image_edit"] if can_edit else ["text2image"],
             protocol="dashscope_image" if vendor == "aliyun" else "openai_image",
             aspect_ratios=["1:1", "3:4", "4:3", "9:16", "16:9"],
             supports_negative_prompt=True,
@@ -273,9 +287,9 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
         if "t2v" in low and "i2v" not in low:
             caps = ["text2video"]
         elif "i2v" in low and "t2v" not in low:
-            caps = ["img2video", "video_edit"]
+            caps = ["img2video", "first_last_frame"]
         else:
-            caps = ["text2video", "img2video", "video_edit"]
+            caps = ["text2video", "img2video", "first_last_frame", "ref2video"]
         return _base_profile(
             media_type="video",
             capabilities=caps,
@@ -291,7 +305,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
         is_t2i_only = "t2i" in low and "edit" not in low and "4-0" not in low and "4.0" not in low
         return _base_profile(
             media_type="image",
-            capabilities=["text2image"] if is_t2i_only else ["text2image", "image_edit"],
+            capabilities=["text2image"] if is_t2i_only else ["text2image", "ref2image", "image_edit"],
             protocol="openai_image",
             aspect_ratios=["1:1", "3:4", "4:3", "9:16", "16:9", "2:3", "3:2"],
             supports_negative_prompt=False,
@@ -306,7 +320,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
         if low == "kling-v2" or "image" in low or "kolors" in low:
             return _base_profile(
                 media_type="image",
-                capabilities=["text2image", "image_edit"],
+                capabilities=["text2image", "ref2image", "image_edit"],
                 protocol="openai_image",
                 aspect_ratios=["1:1", "3:4", "4:3", "9:16", "16:9"],
                 supports_negative_prompt=True,
@@ -317,7 +331,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
             )
         return _base_profile(
             media_type="video",
-            capabilities=["text2video", "img2video", "video_edit"],
+            capabilities=["text2video", "img2video", "first_last_frame", "ref2video", "video_edit", "video_extend"],
             protocol="openai_video",
             aspect_ratios=["16:9", "9:16", "1:1"],
             durations=[5, 10],
@@ -332,7 +346,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
         if "image" in low or "frames" in low:
             return _base_profile(
                 media_type="image",
-                capabilities=["text2image", "image_edit"],
+                capabilities=["text2image", "ref2image", "image_edit"],
                 protocol="openai_image",
                 aspect_ratios=["16:9", "9:16", "1:1", "4:3", "3:4"],
                 mask_mode="composite_inpaint",
@@ -342,7 +356,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
             )
         return _base_profile(
             media_type="video",
-            capabilities=["text2video", "img2video", "video_edit"],
+            capabilities=["text2video", "img2video", "first_last_frame", "video_edit", "video_extend"],
             protocol="openai_video",
             aspect_ratios=["16:9", "9:16", "1:1", "4:3", "3:4"],
             durations=[5, 10],
@@ -358,9 +372,9 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
         elif "i2v-01" in low:
             caps = ["img2video"]
         elif "s2v-01" in low:
-            caps = ["img2video", "video_edit"]
+            caps = ["ref2video"]
         else:
-            caps = ["text2video", "img2video", "video_edit"]
+            caps = ["text2video", "img2video", "first_last_frame", "ref2video"]
         return _base_profile(
             media_type="video",
             capabilities=caps,
@@ -374,7 +388,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
     if low.startswith("image-01") or "minimax-image" in low:
         return _base_profile(
             media_type="image",
-            capabilities=["text2image", "image_edit"],
+            capabilities=["text2image", "ref2image", "image_edit"],
             protocol="openai_image",
             aspect_ratios=["1:1", "3:4", "4:3", "9:16", "16:9"],
             mask_mode="composite_inpaint",
@@ -387,7 +401,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
     if "vidu" in low:
         return _base_profile(
             media_type="video",
-            capabilities=["text2video", "img2video", "video_edit"],
+            capabilities=["text2video", "img2video", "first_last_frame", "ref2video"],
             protocol="openai_video",
             aspect_ratios=["16:9", "9:16", "1:1"],
             durations=[4, 5, 8],
@@ -400,7 +414,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
     if "midjourney" in low or low.startswith("mj-") or "niji" in low:
         return _base_profile(
             media_type="image",
-            capabilities=["text2image", "image_edit"],
+            capabilities=["text2image", "ref2image", "image_edit"],
             protocol="openai_image",
             aspect_ratios=["1:1", "3:4", "4:3", "9:16", "16:9", "2:3", "3:2"],
             supports_negative_prompt=True,
@@ -414,7 +428,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
     if "flux" in low:
         is_fill = "fill" in low or "inpaint" in low
         is_kontext = "kontext" in low or "edit" in low
-        caps = ["text2image", "image_edit"] if (is_fill or is_kontext) else ["text2image"]
+        caps = ["text2image", "ref2image", "image_edit"] if is_kontext else (["text2image", "image_edit"] if is_fill else ["text2image"])
         return _base_profile(
             media_type="image",
             capabilities=caps,
@@ -468,7 +482,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
         can_edit = "3.0" in low or "edit" in low
         return _base_profile(
             media_type="image",
-            capabilities=["text2image", "image_edit"] if can_edit else ["text2image"],
+            capabilities=["text2image", "ref2image", "image_edit"] if can_edit else ["text2image"],
             protocol="openai_image",
             aspect_ratios=["1:1", "3:4", "4:3", "9:16", "16:9"],
             supports_negative_prompt=True,
@@ -482,7 +496,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
     if "photon" in low:
         return _base_profile(
             media_type="image",
-            capabilities=["text2image", "image_edit"],
+            capabilities=["text2image", "ref2image"],
             protocol="openai_image",
             aspect_ratios=["1:1", "16:9", "9:16", "4:3", "3:4"],
             mask_mode="composite_inpaint",
@@ -493,7 +507,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
     if any(k in low for k in ("luma", "ray-2", "ray-flash", "pika", "pixverse", "cogvideo")):
         return _base_profile(
             media_type="video",
-            capabilities=["text2video", "img2video", "video_edit"],
+            capabilities=["text2video", "img2video", "first_last_frame", "video_extend"],
             protocol="openai_video",
             aspect_ratios=["16:9", "9:16", "1:1"],
             durations=[5, 9, 10] if "ray" in low else [5, 10],

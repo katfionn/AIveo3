@@ -67,7 +67,7 @@ class ByteDanceArkAdapter(BaseProviderAdapter):
         progress_cb: Optional[Callable[[int, str], None]] = None,
     ) -> GenerationResult:
         media_type = model_meta.get("media_type", "video")
-        if media_type == "image" or req.mode in ("text2image", "image_edit", "ecommerce"):
+        if media_type == "image" or req.mode in ("text2image", "ref2image", "image_edit", "ecommerce"):
             return self._run_image(req, progress_cb)
         return self._run_video(req, poll_interval, timeout_sec, progress_cb)
 

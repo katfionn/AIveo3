@@ -146,8 +146,10 @@ def infer_model_meta(
 def normalize_model_meta(variant: Dict[str, Any], item: Dict[str, Any]) -> Dict[str, Any]:
     """Ensure a model metadata dict has all required fields.
 
-    - Preserves admin-edited overrides whenever `is_custom=True` or `custom_override=True`.
-    - For untouched models, derives accurate capabilities & parameters from `infer_model_meta`.
+    CRITICAL INVARIANT:
+    - Custom models (`is_custom=True`): preserve admin-edited capabilities & parameters.
+    - Official synced models (`is_custom=False`): capabilities & core parameters are strictly
+      derived from official provider metadata (`infer_model_meta`), never overwritten by stale overrides.
     """
     mid = str(item.get("id") or "").strip()
     inferred = infer_model_meta(
@@ -157,12 +159,11 @@ def normalize_model_meta(variant: Dict[str, Any], item: Dict[str, Any]) -> Dict[
         raw_api_meta=item.get("_raw_api_meta"),
     )
     is_custom = bool(item.get("is_custom", False))
-    custom_override = bool(item.get("custom_override", False))
     merged = dict(inferred)
     merged["id"] = mid
     merged["name"] = str(item.get("name") or inferred["name"] or mid).strip()
     merged["is_custom"] = is_custom
-    merged["custom_override"] = custom_override
+    merged["custom_override"] = is_custom
 
     if item.get("estimated_cost_usd") is not None:
         try:
@@ -170,7 +171,7 @@ def normalize_model_meta(variant: Dict[str, Any], item: Dict[str, Any]) -> Dict[
         except (TypeError, ValueError):
             pass
 
-    if is_custom or custom_override:
+    if is_custom:
         raw_caps = item.get("capabilities")
         if isinstance(raw_caps, list):
             clean_caps = []
@@ -183,9 +184,9 @@ def normalize_model_meta(variant: Dict[str, Any], item: Dict[str, Any]) -> Dict[
         if item.get("media_type") in ("video", "image", "text", "audio"):
             merged["media_type"] = item["media_type"]
         elif merged["capabilities"]:
-            if any(c in ("text2video", "img2video", "video_edit") for c in merged["capabilities"]):
+            if any(c in ("text2video", "img2video", "first_last_frame", "ref2video", "video_edit", "video_extend") for c in merged["capabilities"]):
                 merged["media_type"] = "video"
-            elif any(c in ("text2image", "image_edit") for c in merged["capabilities"]):
+            elif any(c in ("text2image", "ref2image", "image_edit") for c in merged["capabilities"]):
                 merged["media_type"] = "image"
             elif "text_chat" in merged["capabilities"]:
                 merged["media_type"] = "text"
