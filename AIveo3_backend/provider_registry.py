@@ -123,7 +123,8 @@ def infer_model_meta(
                 meta["name"] = m["name"]
             if m.get("estimated_cost_usd") is not None:
                 meta["estimated_cost_usd"] = float(m["estimated_cost_usd"])
-            if m.get("media_type") in ("video", "image", "text", "audio"):
+            has_official_out = bool((meta.get("official_meta") or {}).get("output_modalities"))
+            if not has_official_out and m.get("media_type") in ("video", "image", "text", "audio", "multimodal"):
                 meta["media_type"] = m["media_type"]
             if isinstance(m.get("capabilities"), list) and m["capabilities"]:
                 merged_caps = list(meta.get("capabilities") or [])
@@ -152,11 +153,12 @@ def normalize_model_meta(variant: Dict[str, Any], item: Dict[str, Any]) -> Dict[
       derived from official provider metadata (`infer_model_meta`), never overwritten by stale overrides.
     """
     mid = str(item.get("id") or "").strip()
+    raw_meta_src = item.get("_raw_api_meta") or item.get("official_meta")
     inferred = infer_model_meta(
         variant,
         mid,
         display_name=item.get("name"),
-        raw_api_meta=item.get("_raw_api_meta"),
+        raw_api_meta=raw_meta_src,
     )
     is_custom = bool(item.get("is_custom", False))
     merged = dict(inferred)
@@ -181,14 +183,19 @@ def normalize_model_meta(variant: Dict[str, Any], item: Dict[str, Any]) -> Dict[
                     clean_caps.append(nc)
             merged["capabilities"] = clean_caps
 
-        if item.get("media_type") in ("video", "image", "text", "audio"):
+        if item.get("media_type") in ("video", "image", "text", "audio", "multimodal"):
             merged["media_type"] = item["media_type"]
         elif merged["capabilities"]:
-            if any(c in ("text2video", "img2video", "first_last_frame", "ref2video", "video_edit", "video_extend") for c in merged["capabilities"]):
+            has_v = any(c in model_capabilities.VIDEO_CAPABILITY_IDS for c in merged["capabilities"])
+            has_i = any(c in model_capabilities.IMAGE_CAPABILITY_IDS for c in merged["capabilities"])
+            has_t = "text_chat" in merged["capabilities"]
+            if sum(1 for f in (has_v, has_i, has_t) if f) >= 2:
+                merged["media_type"] = "multimodal"
+            elif has_v:
                 merged["media_type"] = "video"
-            elif any(c in ("text2image", "ref2image", "image_edit") for c in merged["capabilities"]):
+            elif has_i:
                 merged["media_type"] = "image"
-            elif "text_chat" in merged["capabilities"]:
+            elif has_t:
                 merged["media_type"] = "text"
 
         vendor = str(variant.get("vendor") or "").lower()
@@ -229,6 +236,31 @@ def normalize_model_meta(variant: Dict[str, Any], item: Dict[str, Any]) -> Dict[
             elif not merged.get("aspect_ratios"):
                 merged["aspect_ratios"] = ["1:1", "3:4", "4:3", "9:16", "16:9"]
             merged["durations"] = []
+        elif merged["media_type"] == "multimodal":
+            merged["protocol"] = (
+                "gemini_multimodal" if vendor == "google"
+                else ("dashscope_multimodal" if vendor == "aliyun" else "openai_multimodal")
+            )
+            if isinstance(item.get("aspect_ratios"), list) and item["aspect_ratios"]:
+                merged["aspect_ratios"] = [str(x).strip() for x in item["aspect_ratios"] if str(x).strip()]
+            elif not merged.get("aspect_ratios"):
+                merged["aspect_ratios"] = ["16:9", "9:16", "1:1", "3:4", "4:3"]
+            if isinstance(item.get("durations"), list) and item["durations"]:
+                clean_durs = []
+                for x in item["durations"]:
+                    try:
+                        v = int(x)
+                        if v > 0 and v not in clean_durs:
+                            clean_durs.append(v)
+                    except (TypeError, ValueError):
+                        pass
+                if clean_durs:
+                    merged["durations"] = clean_durs
+            elif not merged.get("durations") and any(c in model_capabilities.VIDEO_CAPABILITY_IDS for c in merged["capabilities"]):
+                merged["durations"] = [5, 10]
+            if not merged.get("attachment_slots"):
+                merged["attachment_slots"] = ["source_image", "reference_image", "first_frame", "source_video"]
+                merged["max_attachments"] = max(4, int(merged.get("max_attachments") or 4))
         elif merged["media_type"] == "text":
             merged["protocol"] = (
                 "gemini_chat" if vendor == "google"
@@ -249,7 +281,7 @@ def normalize_model_meta(variant: Dict[str, Any], item: Dict[str, Any]) -> Dict[
                     merged["capabilities"].append("image_edit")
             else:
                 merged["mask_mode"] = "none"
-        merged["recommended_media"] = merged["media_type"] in ("video", "image") and bool(merged["capabilities"])
+        merged["recommended_media"] = merged["media_type"] in ("video", "image", "multimodal") and bool(merged["capabilities"])
     else:
         if isinstance(item.get("aspect_ratios"), list) and item["aspect_ratios"] and not merged["aspect_ratios"]:
             merged["aspect_ratios"] = list(item["aspect_ratios"])
@@ -517,6 +549,9 @@ def filter_models_for_accounts(
                     "max_attachments": int(model.get("max_attachments", 0)),
                     "is_custom": bool(model.get("is_custom", False)),
                     "custom_override": bool(model.get("custom_override", False)),
+                    "input_modalities": list(model.get("input_modalities") or []),
+                    "output_modalities": list(model.get("output_modalities") or []),
+                    "metadata_source": model.get("metadata_source", "curated"),
                     "estimated_cost_usd": model.get("estimated_cost_usd", 0.0),
                     "priority": acc.get("priority", 100),
                 }

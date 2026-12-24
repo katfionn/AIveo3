@@ -57,13 +57,29 @@ class GoogleProviderAdapter(BaseProviderAdapter):
     ) -> GenerationResult:
         protocol = model_meta.get("protocol", "veo_predict")
         low_mid = (req.model_id or "").lower()
-        if req.mode == "text_chat" or protocol == "gemini_chat":
+        official_methods = set((model_meta.get("official_meta") or {}).get("supported_methods") or [])
+        video_modes = ("text2video", "img2video", "first_last_frame", "ref2video", "video_edit", "video_extend", "tvc")
+        image_modes = ("text2image", "ref2image", "image_edit", "ecommerce")
+
+        # Mode-first routing so multimodal models work in every capability they expose
+        if req.mode == "text_chat":
             return self._run_gemini_chat(req, progress_cb)
-        # Defensive routing: never route Gemini/Nano-Banana/Omni models to deprecated :predict
-        if req.mode in ("text2video", "img2video", "first_last_frame", "ref2video", "video_edit", "video_extend", "tvc") or "veo" in low_mid or protocol == "veo_predict":
+        if req.mode in video_modes:
+            if "veo" in low_mid or protocol == "veo_predict" or "predictLongRunning" in official_methods:
+                return self._run_veo(req, poll_interval, timeout_sec, progress_cb)
+            if "gemini" in low_mid or "omni" in low_mid or protocol == "gemini_multimodal":
+                return self._run_gemini_video(req, progress_cb)
             return self._run_veo(req, poll_interval, timeout_sec, progress_cb)
-        if "gemini" in low_mid or "nano-banana" in low_mid or "banana" in low_mid or "omni" in low_mid or protocol == "gemini_image":
+        if req.mode in image_modes:
+            if protocol == "imagen_predict" or ("imagen" in low_mid and "gemini" not in low_mid):
+                return self._run_imagen(req, progress_cb)
             return self._run_gemini_image(req, progress_cb)
+
+        # Fallback when req.mode is unspecified
+        if protocol == "gemini_chat":
+            return self._run_gemini_chat(req, progress_cb)
+        if protocol == "veo_predict" or "veo" in low_mid:
+            return self._run_veo(req, poll_interval, timeout_sec, progress_cb)
         if protocol == "imagen_predict" or "imagen" in low_mid:
             return self._run_imagen(req, progress_cb)
         return self._run_gemini_image(req, progress_cb)
@@ -305,6 +321,85 @@ class GoogleProviderAdapter(BaseProviderAdapter):
                         response_summary=f"Gemini Image generated {len(content_bytes)} bytes",
                     )
         raise RuntimeError(f"Gemini Image 响应中未找到图像分片: {str(data)[:300]}")
+
+
+    def _run_gemini_video(
+        self,
+        req: GenerationRequest,
+        progress_cb: Optional[Callable[[int, str], None]],
+    ) -> GenerationResult:
+        """Generate or edit video via Gemini Multimodal :generateContent (e.g. gemini-omni-*)."""
+        headers, params = self._build_headers_and_params()
+        url = provider_registry.resolve_endpoint(
+            self.variant, self.credentials, "image_generate_gemini", model=req.model_id
+        )
+        parts = [{"text": req.prompt}]
+        for img_path in req.reference_images[:4]:
+            b64, mime = read_file_as_base64(img_path)
+            parts.append({"inlineData": {"mimeType": mime, "data": b64}})
+        if req.last_frame_image:
+            lb64, lmime = read_file_as_base64(req.last_frame_image)
+            parts.append({"inlineData": {"mimeType": lmime, "data": lb64}})
+        if req.source_video_path:
+            vb64, vmime = read_file_as_base64(req.source_video_path)
+            parts.append({"inlineData": {"mimeType": vmime, "data": vb64}})
+
+        payload = {
+            "contents": [{"role": "user", "parts": parts}],
+            "generationConfig": {
+                "responseModalities": ["VIDEO", "TEXT"],
+            },
+        }
+        if progress_cb:
+            progress_cb(30, "正在调用 Google Gemini 全模态接口生成视频")
+        t0 = time.time()
+        resp = requests.post(url, headers=headers, params=params, json=payload, proxies=self.proxies, timeout=240)
+        ttft_ms = int((time.time() - t0) * 1000)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Google Gemini Video 请求失败 ({resp.status_code}): {resp.text[:500]}")
+
+        data = resp.json()
+        usage = data.get("usageMetadata") or {}
+        for cand in data.get("candidates") or []:
+            for part in (cand.get("content") or {}).get("parts") or []:
+                inline = part.get("inlineData") or part.get("inline_data")
+                if inline and inline.get("data"):
+                    mime_type = inline.get("mimeType") or inline.get("mime_type") or "video/mp4"
+                    if mime_type.startswith("video/"):
+                        content_bytes = base64.b64decode(inline["data"])
+                        return GenerationResult(
+                            media_type="video",
+                            content_bytes=content_bytes,
+                            mime_type=mime_type,
+                            endpoint_url=url,
+                            http_status=resp.status_code,
+                            ttft_ms=ttft_ms,
+                            prompt_tokens=usage.get("promptTokenCount", 0),
+                            completion_tokens=usage.get("candidatesTokenCount", 0),
+                            total_tokens=usage.get("totalTokenCount", 0),
+                            response_summary=f"Gemini Multimodal Video generated {len(content_bytes)} bytes",
+                        )
+                file_data = part.get("fileData") or part.get("file_data")
+                if file_data and (file_data.get("fileUri") or file_data.get("file_uri")):
+                    uri = file_data.get("fileUri") or file_data.get("file_uri")
+                    dl_headers = dict(headers)
+                    dl_headers.pop("Content-Type", None)
+                    content_bytes, mime_type = download_binary(uri, headers=dl_headers, proxies=self.proxies)
+                    if mime_type == "application/octet-stream":
+                        mime_type = "video/mp4"
+                    return GenerationResult(
+                        media_type="video",
+                        content_bytes=content_bytes,
+                        mime_type=mime_type,
+                        endpoint_url=url,
+                        http_status=resp.status_code,
+                        ttft_ms=ttft_ms,
+                        prompt_tokens=usage.get("promptTokenCount", 0),
+                        completion_tokens=usage.get("candidatesTokenCount", 0),
+                        total_tokens=usage.get("totalTokenCount", 0),
+                        response_summary=f"Gemini Multimodal Video downloaded {len(content_bytes)} bytes",
+                    )
+        raise RuntimeError(f"Gemini 全模态响应中未找到视频分片: {str(data)[:300]}")
 
     def _run_gemini_chat(
         self,

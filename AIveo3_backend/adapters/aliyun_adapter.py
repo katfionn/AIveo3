@@ -72,16 +72,31 @@ class AliyunBailianAdapter(BaseProviderAdapter):
         progress_cb: Optional[Callable[[int, str], None]] = None,
     ) -> GenerationResult:
         protocol = model_meta.get("protocol", "dashscope_video")
-        if req.mode == "text_chat" or protocol in ("dashscope_chat", "openai_chat"):
+        video_modes = ("text2video", "img2video", "first_last_frame", "ref2video", "video_edit", "video_extend", "tvc")
+        image_modes = ("text2image", "ref2image", "image_edit", "ecommerce")
+
+        # Mode-first routing so multimodal models work in every capability they expose
+        if req.mode == "text_chat":
             return self._run_chat(req, progress_cb)
-        if protocol in ("openai_images", "openai_image", "openai_chat_image"):
+        if req.mode in video_modes:
+            return self._run_video(req, poll_interval, timeout_sec, progress_cb)
+        if req.mode in image_modes:
+            if protocol in ("openai_images", "openai_image", "openai_chat_image", "openai_multimodal"):
+                return OpenAIProviderAdapter(self.variant, self.credentials).generate(
+                    req, model_meta, poll_interval, timeout_sec, progress_cb
+                )
+            return self._run_image(req, protocol, poll_interval, timeout_sec, progress_cb)
+
+        # Fallback when req.mode is unspecified
+        if protocol in ("dashscope_chat", "openai_chat"):
+            return self._run_chat(req, progress_cb)
+        if protocol in ("openai_images", "openai_image", "openai_chat_image", "openai_multimodal"):
             return OpenAIProviderAdapter(self.variant, self.credentials).generate(
                 req, model_meta, poll_interval, timeout_sec, progress_cb
             )
-        # Mode-first safety guard: video modes (e.g. happywan text2video) MUST route to _run_video
-        if req.mode in ("text2video", "img2video", "first_last_frame", "ref2video", "video_edit", "video_extend", "tvc") or protocol == "dashscope_video" or model_meta.get("media_type") == "video":
+        if protocol == "dashscope_video" or model_meta.get("media_type") == "video":
             return self._run_video(req, poll_interval, timeout_sec, progress_cb)
-        if protocol in ("dashscope_image", "dashscope_image_edit") or req.mode in ("text2image", "ref2image", "image_edit", "ecommerce"):
+        if protocol in ("dashscope_image", "dashscope_image_edit"):
             return self._run_image(req, protocol, poll_interval, timeout_sec, progress_cb)
         raise ValueError(f"Unsupported Aliyun Bailian protocol: {protocol}")
 

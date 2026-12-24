@@ -1,6 +1,7 @@
 """OpenAI provider adapter supporting Official API, Azure OpenAI, and OpenAI-Compatible relays."""
 
 import base64
+import re
 import time
 from typing import Any, Callable, Dict, Optional
 
@@ -68,11 +69,29 @@ class OpenAIProviderAdapter(BaseProviderAdapter):
         progress_cb: Optional[Callable[[int, str], None]] = None,
     ) -> GenerationResult:
         protocol = model_meta.get("protocol", "openai_image")
-        if req.mode == "text_chat" or protocol == "openai_chat":
+        video_modes = ("text2video", "img2video", "first_last_frame", "ref2video", "video_edit", "video_extend", "tvc")
+        image_modes = ("text2image", "ref2image", "image_edit", "ecommerce")
+        base_url_low = provider_registry.resolve_base_url(self.variant, self.credentials).lower()
+        use_chat_image = protocol in ("openai_chat_image", "openai_multimodal") or "openrouter.ai" in base_url_low
+
+        # Mode-first routing so multimodal models work in every capability they expose
+        if req.mode == "text_chat":
             return self._run_chat(req, progress_cb)
-        if req.mode in ("text2video", "img2video", "first_last_frame", "ref2video", "video_edit", "video_extend", "tvc") or protocol in ("openai_videos", "openai_video"):
+        if req.mode in video_modes:
             return self._run_videos(req, poll_interval, timeout_sec, progress_cb)
-        if protocol in ("openai_images", "openai_image", "openai_chat_image") or req.mode in ("text2image", "ref2image", "image_edit", "ecommerce"):
+        if req.mode in image_modes:
+            if use_chat_image:
+                return self._run_chat_image(req, progress_cb)
+            return self._run_images(req, progress_cb)
+
+        # Fallback when req.mode is unspecified
+        if protocol == "openai_chat":
+            return self._run_chat(req, progress_cb)
+        if protocol in ("openai_videos", "openai_video"):
+            return self._run_videos(req, poll_interval, timeout_sec, progress_cb)
+        if protocol in ("openai_chat_image", "openai_multimodal"):
+            return self._run_chat_image(req, progress_cb)
+        if protocol in ("openai_images", "openai_image"):
             return self._run_images(req, progress_cb)
         raise ValueError(f"Unsupported OpenAI protocol: {protocol}")
 
@@ -157,6 +176,130 @@ class OpenAIProviderAdapter(BaseProviderAdapter):
             completion_tokens=usage.get("output_tokens", 0),
             total_tokens=usage.get("total_tokens", 0),
             response_summary=f"OpenAI Image ({req.model_id}) generated {len(content_bytes)} bytes",
+        )
+
+
+    def _decode_image_url_or_data(self, url_str: str) -> tuple[bytes, str]:
+        s = str(url_str or "").strip()
+        if s.startswith("data:"):
+            header, _, b64_part = s.partition(",")
+            mime_type = "image/png"
+            if ";" in header:
+                mime_type = header[5:].split(";", 1)[0] or "image/png"
+            return base64.b64decode(b64_part), mime_type
+        return download_binary(s, proxies=self.proxies)
+
+    def _run_chat_image(
+        self,
+        req: GenerationRequest,
+        progress_cb: Optional[Callable[[int, str], None]],
+    ) -> GenerationResult:
+        """Generate or edit images via OpenAI-compatible /chat/completions with modalities=['image','text'] (OpenRouter / Gemini-Omni)."""
+        base_url = provider_registry.resolve_base_url(self.variant, self.credentials).rstrip("/")
+        if self.variant.get("auth_type") == "azure_api_key":
+            api_ver = (self.credentials.get("api_version") or "2025-04-01-preview").strip()
+            url = f"{base_url}/chat/completions?api-version={api_ver}"
+        else:
+            url = f"{base_url}/chat/completions"
+        headers = self._build_headers(json_content=True)
+        if progress_cb:
+            progress_cb(30, "正在通过多模态对话接口生成/编辑图像")
+
+        prompt_text = req.prompt
+        if req.mask_image_path:
+            prompt_text = (
+                "Apply the requested edit ONLY inside the white/highlighted region of the provided mask image, "
+                "keeping all unmasked areas unchanged. Edit instruction: " + req.prompt
+            )
+        content_parts: Any = [{"type": "text", "text": prompt_text}]
+        for img_path in req.reference_images[:6]:
+            try:
+                content_parts.append({"type": "image_url", "image_url": {"url": read_file_as_data_uri(img_path)}})
+            except Exception:
+                pass
+        if req.mask_image_path:
+            try:
+                content_parts.append({"type": "image_url", "image_url": {"url": read_file_as_data_uri(req.mask_image_path)}})
+            except Exception:
+                pass
+        if len(content_parts) == 1:
+            content_parts = prompt_text
+
+        payload: Dict[str, Any] = {
+            "model": req.model_id,
+            "messages": [{"role": "user", "content": content_parts}],
+            "modalities": ["image", "text"],
+        }
+        if req.aspect_ratio:
+            payload["image_config"] = {"aspect_ratio": req.aspect_ratio}
+
+        t0 = time.time()
+        resp = requests.post(url, headers=headers, json=payload, proxies=self.proxies, timeout=180)
+        ttft_ms = int((time.time() - t0) * 1000)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"OpenRouter/Chat Image 请求失败 ({resp.status_code}): {resp.text[:500]}")
+
+        body = resp.json()
+        usage = body.get("usage") or {}
+        choices = body.get("choices") or []
+        if not choices:
+            raise RuntimeError(f"多模态图像接口返回为空: {str(body)[:300]}")
+        msg = choices[0].get("message") or {}
+
+        image_url: Optional[str] = None
+        # 1. OpenRouter standard: choices[0].message.images
+        for img_item in msg.get("images") or []:
+            if isinstance(img_item, dict):
+                iu = (img_item.get("image_url") or {}).get("url") if isinstance(img_item.get("image_url"), dict) else img_item.get("url")
+                if iu:
+                    image_url = str(iu)
+                    break
+            elif isinstance(img_item, str) and img_item.strip():
+                image_url = img_item.strip()
+                break
+
+        # 2. Multimodal content list parts
+        content = msg.get("content")
+        if not image_url and isinstance(content, list):
+            for part in content:
+                if not isinstance(part, dict):
+                    continue
+                if part.get("type") == "image_url":
+                    iu = (part.get("image_url") or {}).get("url") if isinstance(part.get("image_url"), dict) else part.get("image_url")
+                    if iu:
+                        image_url = str(iu)
+                        break
+                inline = part.get("inline_data") or part.get("inlineData")
+                if isinstance(inline, dict) and inline.get("data"):
+                    mime = inline.get("mime_type") or inline.get("mimeType") or "image/png"
+                    image_url = f"data:{mime};base64,{inline['data']}"
+                    break
+
+        # 3. Data URI or markdown image URL embedded in string content
+        if not image_url and isinstance(content, str):
+            m_data = re.search(r"(data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+)", content)
+            if m_data:
+                image_url = m_data.group(1)
+            else:
+                m_md = re.search(r"!\[[^\]]*\]\((https?://[^)\s]+)\)", content)
+                if m_md:
+                    image_url = m_md.group(1)
+
+        if not image_url:
+            raise RuntimeError(f"多模态图像接口响应中未找到图像内容: {str(body)[:300]}")
+
+        content_bytes, mime_type = self._decode_image_url_or_data(image_url)
+        return GenerationResult(
+            media_type="image",
+            content_bytes=content_bytes,
+            mime_type=mime_type,
+            endpoint_url=url,
+            http_status=resp.status_code,
+            ttft_ms=ttft_ms,
+            prompt_tokens=int(usage.get("prompt_tokens") or 0),
+            completion_tokens=int(usage.get("completion_tokens") or 0),
+            total_tokens=int(usage.get("total_tokens") or 0),
+            response_summary=f"Chat Image ({req.model_id}) generated {len(content_bytes)} bytes",
         )
 
     def _run_videos(
