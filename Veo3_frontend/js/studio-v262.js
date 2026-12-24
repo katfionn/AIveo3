@@ -34,6 +34,7 @@
     if (isBusinessTemplateStrip(strip)) return;
 
     isInjecting = true;
+    if (stripObserver) stripObserver.disconnect();
     try {
       // Remove previously injected multi-ref nodes before re-rendering
       strip.querySelectorAll(".v262-multi-ref-node").forEach((el) => el.remove());
@@ -138,6 +139,9 @@
       });
     } finally {
       isInjecting = false;
+      if (stripObserver && strip) {
+        stripObserver.observe(strip, { childList: true });
+      }
     }
   }
 
