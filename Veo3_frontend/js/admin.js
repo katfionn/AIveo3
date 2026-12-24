@@ -38,10 +38,17 @@
   };
   const ALL_CAPS = Object.keys(CAP_LABELS);
   const MEDIA_TYPE_LABELS = {
+    multimodal: "全模态",
     video: "视频",
     image: "图片",
     text: "文本",
     audio: "音频",
+  };
+  const META_SOURCE_LABELS = {
+    official_api: "官方 API 元数据",
+    "official_api+curated": "官方 API + 内置规格补全",
+    curated: "内置官方规格库",
+    inferred: "规则推断",
   };
 
   function esc(str) {
@@ -900,6 +907,10 @@
       estimated_cost_usd: Number(model.estimated_cost_usd || 0),
       supports_canvas_edit: Boolean(model.supports_canvas_edit || model.supports_mask_edit),
       supports_negative_prompt: model.supports_negative_prompt !== false,
+      official_meta: model.official_meta || {},
+      input_modalities: Array.isArray(model.input_modalities) ? [...model.input_modalities] : [],
+      output_modalities: Array.isArray(model.output_modalities) ? [...model.output_modalities] : [],
+      metadata_source: model.metadata_source || "",
       enabled: Boolean(enabled),
     };
 
@@ -915,7 +926,20 @@
     const body = document.getElementById("me-modal-body");
     body.innerHTML = `
       <div class="form-stack">
-        ${!isCustom ? `<div class="policy-banner"><strong>官方同步模型保护：</strong>该模型来自官方渠道同步，其能力标签、媒体类型、画幅与时长参数为只读状态，防止误改导致接口不兼容。</div>` : ""}
+        ${!isCustom ? (() => {
+          const om = d.official_meta || {};
+          const srcLabel = META_SOURCE_LABELS[d.metadata_source] || "官方同步";
+          const inMods = d.input_modalities.length ? d.input_modalities.join(", ") : (Array.isArray(om.input_modalities) && om.input_modalities.length ? om.input_modalities.join(", ") : "");
+          const outMods = d.output_modalities.length ? d.output_modalities.join(", ") : (Array.isArray(om.output_modalities) && om.output_modalities.length ? om.output_modalities.join(", ") : "");
+          const methods = Array.isArray(om.supported_methods) && om.supported_methods.length ? om.supported_methods.join(", ") : "";
+          const metaBits = [
+            `来源：${esc(srcLabel)}`,
+            inMods ? `输入模态：${esc(inMods)}` : "",
+            outMods ? `输出模态：${esc(outMods)}` : "",
+            methods ? `官方接口方法：${esc(methods)}` : "",
+          ].filter(Boolean).join(" · ");
+          return `<div class="policy-banner"><strong>官方同步模型保护：</strong>该模型来自官方渠道同步，其能力标签、媒体类型、画幅与时长参数为只读状态，防止误改导致接口不兼容。<div style="margin-top:6px;font-size:12px;opacity:.9;">${metaBits}</div></div>`;
+        })() : ""}
         <div class="form-grid-2">
           <div class="field-group">
             <label>显示别名</label>
@@ -924,6 +948,7 @@
           <div class="field-group">
             <label>媒体类型${!isCustom ? "（官方只读）" : ""}</label>
             <select id="me-media-type" class="glass-select" ${roAttr}>
+              <option value="multimodal" ${d.media_type === "multimodal" ? "selected" : ""}>全模态 (multimodal)</option>
               <option value="video" ${d.media_type === "video" ? "selected" : ""}>视频 (video)</option>
               <option value="image" ${d.media_type === "image" ? "selected" : ""}>图片 (image)</option>
               <option value="text" ${d.media_type === "text" ? "selected" : ""}>文本 (text)</option>
@@ -1112,6 +1137,10 @@
             supports_canvas_edit: typeof m.supports_canvas_edit === "boolean" ? m.supports_canvas_edit : !!m.supports_mask_edit,
             custom_override: !!m.custom_override,
             is_custom: !!m.is_custom,
+            official_meta: m.official_meta || undefined,
+            input_modalities: Array.isArray(m.input_modalities) ? [...m.input_modalities] : undefined,
+            output_modalities: Array.isArray(m.output_modalities) ? [...m.output_modalities] : undefined,
+            metadata_source: m.metadata_source || undefined,
             estimated_cost_usd: m.estimated_cost_usd ?? 0,
             enabled: enabledSet.has(m.id),
           });
@@ -1122,7 +1151,6 @@
           catalogMap.set(mid, {
             id: mid,
             name: mid,
-            media_type: "",
             protocol: "",
             detected_mask_edit: false,
             supports_mask_edit: false,
@@ -1648,8 +1676,12 @@
                   detected_mask_edit: !!rm.detected_mask_edit,
                   supports_canvas_edit: !!rm.supports_canvas_edit,
                   supports_mask_edit: typeof rm.supports_mask_edit === "boolean" ? rm.supports_mask_edit : !!rm.detected_mask_edit,
-                  capabilities: Array.isArray(rm.capabilities) ? rm.capabilities : ["text2image"],
-                  is_custom: false,
+                  capabilities: Array.isArray(rm.capabilities) ? [...rm.capabilities] : [],
+                  is_custom: Boolean(rm.is_custom),
+                  official_meta: rm.official_meta || undefined,
+                  input_modalities: Array.isArray(rm.input_modalities) ? [...rm.input_modalities] : undefined,
+                  output_modalities: Array.isArray(rm.output_modalities) ? [...rm.output_modalities] : undefined,
+                  metadata_source: rm.metadata_source || undefined,
                   estimated_cost_usd: rm.estimated_cost_usd ?? 0,
                   enabled: !!rm.recommended_media,
                 });
@@ -1663,6 +1695,10 @@
                   if (Array.isArray(rm.durations)) ex.durations = [...rm.durations];
                   if (typeof rm.supports_canvas_edit === "boolean") ex.supports_canvas_edit = rm.supports_canvas_edit;
                   if (typeof rm.detected_mask_edit === "boolean") ex.detected_mask_edit = rm.detected_mask_edit;
+                  if (rm.official_meta) ex.official_meta = rm.official_meta;
+                  if (Array.isArray(rm.input_modalities)) ex.input_modalities = [...rm.input_modalities];
+                  if (Array.isArray(rm.output_modalities)) ex.output_modalities = [...rm.output_modalities];
+                  if (rm.metadata_source) ex.metadata_source = rm.metadata_source;
                 }
               }
             });
@@ -1722,6 +1758,10 @@
       detected_mask_edit: !!m.detected_mask_edit,
       is_custom: !!m.is_custom,
       custom_override: !!m.custom_override,
+      official_meta: m.official_meta || undefined,
+      input_modalities: Array.isArray(m.input_modalities) ? m.input_modalities : undefined,
+      output_modalities: Array.isArray(m.output_modalities) ? m.output_modalities : undefined,
+      metadata_source: m.metadata_source || undefined,
       capabilities: m.capabilities || [],
       estimated_cost_usd: Number(m.estimated_cost_usd || 0),
     }));
