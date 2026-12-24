@@ -101,6 +101,51 @@ def create_app() -> Flask:
         resp.headers["Service-Worker-Allowed"] = "/"
         return resp
 
+    @app.route("/vendor/<path:filename>", methods=["GET"])
+    def serve_vendor(filename: str):
+        safe_name = os.path.basename(filename)
+        if not safe_name or safe_name != filename or ".." in filename:
+            return ("", 400)
+        vendor_dir = os.path.join(FRONTEND_DIR, "vendor")
+        cache_dir = os.path.join(os.getenv("AIVEO3_DATA_DIR", os.path.join(BASE_DIR, "data")), "vendor")
+        target = os.path.join(vendor_dir, safe_name)
+        if not os.path.exists(target):
+            alt_target = os.path.join(cache_dir, safe_name)
+            if os.path.exists(alt_target):
+                target = alt_target
+            elif safe_name == "hls.min.js":
+                import requests as _req
+                mirrors = [
+                    "https://registry.npmmirror.com/hls.js/1.5.18/files/dist/hls.min.js",
+                    "https://cdn.staticfile.net/hls.js/1.5.18/hls.min.js",
+                    "https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js",
+                    "https://unpkg.com/hls.js@1.5.18/dist/hls.min.js",
+                ]
+                for url in mirrors:
+                    try:
+                        r = _req.get(url, timeout=15)
+                        if r.status_code == 200 and len(r.content) > 50000:
+                            save_dir = vendor_dir
+                            try:
+                                os.makedirs(save_dir, exist_ok=True)
+                                with open(os.path.join(save_dir, safe_name), "wb") as f:
+                                    f.write(r.content)
+                                target = os.path.join(save_dir, safe_name)
+                            except OSError:
+                                os.makedirs(cache_dir, exist_ok=True)
+                                with open(alt_target, "wb") as f:
+                                    f.write(r.content)
+                                target = alt_target
+                            break
+                    except Exception:
+                        continue
+        if not os.path.exists(target):
+            return ("", 404)
+        mime = "application/javascript" if safe_name.endswith(".js") else None
+        resp = send_file(target, mimetype=mime)
+        resp.headers["Cache-Control"] = "public, max-age=604800"
+        return resp
+
     @app.route("/assets/logo.png", methods=["GET"])
     def serve_logo():
         logo_path = os.path.join(PROJECT_ROOT, "AIveo3_Logo.png")
@@ -260,7 +305,13 @@ def create_app() -> Flask:
                 "auto_routed": True,
             })
         models = provider_registry.filter_models_for_accounts(accounts, capability=capability)
-        return jsonify({"capability": capability, "models": models, "auto_routed": False})
+        supported_caps = sorted({c for m in models for c in (m.get("capabilities") or [])})
+        return jsonify({
+            "capability": capability,
+            "models": models,
+            "supported_capabilities": supported_caps,
+            "auto_routed": False,
+        })
 
     # ------------------------------------------------------------------
     # Media Upload, Programmatic Thumbnails & WebDAV Transparent Fetch
@@ -510,11 +561,11 @@ def create_app() -> Flask:
                 ref_media_ids = dedup_refs
                 for mid in ref_media_ids:
                     input_media_entries.append({"id": mid, "label": "参考图"})
-            elif mode == "video_edit":
+            elif mode in ("video_edit", "video_extend"):
                 if not source_media_id:
-                    return jsonify({"error": "视频编辑模式必须先选择要编辑的源视频"}), 400
+                    return jsonify({"error": "视频编辑/续写模式必须先选择源视频"}), 400
                 if not prompt:
-                    display_prompt = "（自动识别视频修改意图）"
+                    display_prompt = "（自动识别视频修改意图）" if mode == "video_edit" else "（自动识别视频续写意图）"
                 input_media_entries.append({"id": source_media_id, "label": "源视频"})
                 if last_frame_media_id:
                     input_media_entries.append({"id": last_frame_media_id, "label": "目标尾帧"})
@@ -552,8 +603,18 @@ def create_app() -> Flask:
                     if mid and mid not in dedup_refs:
                         dedup_refs.append(mid)
                 ref_media_ids = dedup_refs
+                if last_frame_media_id and mode == "first_last_frame":
+                    if not any(e.get("id") == last_frame_media_id for e in input_media_entries):
+                        input_media_entries.append({"id": last_frame_media_id, "label": "尾帧图片"})
                 for idx, mid in enumerate(ref_media_ids):
-                    lbl = "首帧参考图" if (mode == "img2video" and idx == 0) else "参考素材"
+                    if mode in ("img2video", "first_last_frame") and idx == 0:
+                        lbl = "首帧图片"
+                    elif mode == "ref2image":
+                        lbl = "参考图"
+                    elif mode == "ref2video":
+                        lbl = "参考素材"
+                    else:
+                        lbl = "参考素材"
                     input_media_entries.append({"id": mid, "label": lbl})
 
             # Merge @-mentioned media assets into references and inject explicit mapping context
@@ -594,7 +655,7 @@ def create_app() -> Flask:
 
             # Preserve aspect_ratio & duration in structured metadata for waterfall display
             structured.setdefault("_aspect_ratio", aspect_ratio)
-            if mode in ("text2video", "img2video", "video_edit", "tvc"):
+            if mode in ("text2video", "img2video", "first_last_frame", "ref2video", "video_edit", "video_extend", "tvc"):
                 structured.setdefault("_duration_sec", duration_sec)
 
             # Context memory is controlled strictly via deployment env vars
@@ -934,24 +995,33 @@ def create_app() -> Flask:
 
         target_idx = next((i for i, m in enumerate(catalog) if m.get("id") == mid), None)
         base_meta = dict(catalog[target_idx]) if target_idx is not None else provider_registry.infer_model_meta(variant, mid)
+        is_custom_model = bool(base_meta.get("is_custom", False))
 
-        editable_fields = (
-            "name",
-            "media_type",
-            "capabilities",
-            "aspect_ratios",
-            "durations",
-            "supports_canvas_edit",
-            "supports_negative_prompt",
-            "estimated_cost_usd",
-            "api_protocol",
-        )
+        # CRITICAL INVARIANT:
+        # Custom models (is_custom=True) allow full parameter/capability editing.
+        # Official synced models (is_custom=False) only allow display alias & cost edits;
+        # their official capabilities, media_type, aspect_ratios, durations remain read-only.
+        if is_custom_model:
+            editable_fields = (
+                "name",
+                "media_type",
+                "capabilities",
+                "aspect_ratios",
+                "durations",
+                "supports_canvas_edit",
+                "supports_negative_prompt",
+                "estimated_cost_usd",
+                "api_protocol",
+            )
+        else:
+            editable_fields = ("name", "estimated_cost_usd")
+
         has_meta_edit = any(k in body for k in editable_fields)
         if has_meta_edit:
             for k in editable_fields:
                 if k in body and body[k] is not None:
                     base_meta[k] = body[k]
-            base_meta["custom_override"] = True
+            base_meta["is_custom"] = is_custom_model
             updated_meta = provider_registry.normalize_model_meta(variant, base_meta)
             if target_idx is not None:
                 catalog[target_idx] = updated_meta
