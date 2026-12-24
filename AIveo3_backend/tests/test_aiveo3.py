@@ -1337,3 +1337,277 @@ def test_v267_vendor_hls_and_custom_vs_official_editability_and_full_caps(client
     sup = set(mdata.get("supported_capabilities") or [])
     for expected_cap in ("text2video", "img2video", "first_last_frame", "ref2video", "video_edit", "video_extend", "text2image", "ref2image", "image_edit"):
         assert expected_cap in sup, f"Missing expected capability {expected_cap} in {sup}"
+
+
+def test_v269_official_meta_priority_multimodal_and_suffix_rules():
+    """Verify Scheme A official-metadata-first resolution, additive multimodal union, and suffix constraints."""
+    import model_capabilities
+    import provider_registry
+
+    google_v = provider_registry.get_variant("google_gemini_api")
+    openrouter_v = provider_registry.get_variant("openai_compatible")
+    aliyun_v = provider_registry.get_variant("aliyun_bailian_cn")
+
+    # 1. gemini-omni-1.2-flash on Google (even without output_modalities in /v1beta/models)
+    g_omni = model_capabilities.resolve_model_capabilities(
+        google_v,
+        "gemini-omni-1.2-flash",
+        raw_api_meta={
+            "name": "models/gemini-omni-1.2-flash",
+            "displayName": "Gemini Omni 1.2 Flash",
+            "supportedGenerationMethods": ["generateContent", "bidiGenerateContent"],
+            "inputTokenLimit": 1048576,
+        },
+    )
+    assert g_omni["media_type"] == "multimodal"
+    assert g_omni["protocol"] == "gemini_multimodal"
+    for cap in ("text2video", "img2video", "video_edit", "text2image", "ref2image", "image_edit", "text_chat"):
+        assert cap in g_omni["capabilities"], f"missing {cap} on Google gemini-omni-1.2-flash"
+    assert "generateContent" in g_omni["official_meta"]["supported_methods"]
+    assert g_omni["metadata_source"] == "official_api+curated"
+
+    # 2. google/gemini-omni-1.2-flash on OpenRouter (full architecture modalities)
+    or_omni = model_capabilities.resolve_model_capabilities(
+        openrouter_v,
+        "google/gemini-omni-1.2-flash",
+        raw_api_meta={
+            "id": "google/gemini-omni-1.2-flash",
+            "name": "Google: Gemini Omni 1.2 Flash",
+            "architecture": {
+                "modality": "text+image+audio+video->text+image+audio+video",
+                "input_modalities": ["text", "image", "audio", "video"],
+                "output_modalities": ["text", "image", "audio", "video"],
+            },
+            "context_length": 1048576,
+        },
+    )
+    assert or_omni["media_type"] == "multimodal"
+    assert or_omni["protocol"] == "openai_multimodal"
+    assert set(or_omni["output_modalities"]) == {"text", "image", "audio", "video"}
+    assert set(or_omni["input_modalities"]) == {"text", "image", "audio", "video"}
+    for cap in ("text2video", "img2video", "text2image", "image_edit", "text_chat"):
+        assert cap in or_omni["capabilities"]
+
+    # 3. Official API output_modalities takes precedence over curated image-only rule
+    or_img_txt = model_capabilities.resolve_model_capabilities(
+        openrouter_v,
+        "google/gemini-2.5-flash-image",
+        raw_api_meta={
+            "id": "google/gemini-2.5-flash-image",
+            "architecture": {
+                "input_modalities": ["text", "image"],
+                "output_modalities": ["image", "text"],
+            },
+        },
+    )
+    assert or_img_txt["media_type"] == "multimodal"
+    assert "text2image" in or_img_txt["capabilities"]
+    assert "image_edit" in or_img_txt["capabilities"]
+    assert "text_chat" in or_img_txt["capabilities"]
+    assert or_img_txt["protocol"] == "openai_chat_image"
+
+    # 4. Brand-new unknown multimodal model uses additive union (not if/elif)
+    future_mm = model_capabilities.resolve_model_capabilities(
+        openrouter_v,
+        "acme/hyperion-x1",
+        raw_api_meta={
+            "id": "acme/hyperion-x1",
+            "architecture": {
+                "input_modalities": ["text", "image", "video"],
+                "output_modalities": ["text", "image", "video"],
+            },
+        },
+    )
+    assert future_mm["media_type"] == "multimodal"
+    assert future_mm["metadata_source"] == "official_api"
+    for cap in ("text2video", "img2video", "video_edit", "text2image", "image_edit", "text_chat"):
+        assert cap in future_mm["capabilities"]
+
+    # 5. Qwen-Omni is text_chat (outputs text+audio, NOT image/video generation)
+    qwen_omni = model_capabilities.resolve_model_capabilities(aliyun_v, "qwen2.5-omni-7b")
+    assert qwen_omni["media_type"] == "text"
+    assert qwen_omni["capabilities"] == ["text_chat"]
+
+    # 6. PixVerse explicit -t2v suffix does NOT falsely claim img2video/first_last_frame
+    pv_t2v = model_capabilities.resolve_model_capabilities(openrouter_v, "pixverse/pixverse-v7-t2v")
+    assert pv_t2v["media_type"] == "video"
+    assert pv_t2v["capabilities"] == ["text2video"]
+
+    # 7. Google embedContent-only model has zero creative/chat capabilities
+    g_embed = model_capabilities.resolve_model_capabilities(
+        google_v,
+        "text-embedding-004",
+        raw_api_meta={"supportedGenerationMethods": ["embedContent"]},
+    )
+    assert g_embed["capabilities"] == []
+    assert g_embed["protocol"] == "non_chat"
+
+
+def test_v269_sync_persists_official_meta_and_preserves_custom_models(client):
+    """Syncing live models persists official_meta across reads/updates and never wipes is_custom=True models."""
+    admin_hdr = _login(client)
+
+    create_res = client.post(
+        "/api/admin/accounts",
+        headers=admin_hdr,
+        json={
+            "name": "OpenRouter Prod",
+            "variant_id": "openai_compatible",
+            "credentials": {
+                "api_key": "sk-or-test-key",
+                "custom_base_url": "https://openrouter.ai/api/v1",
+            },
+            "enabled_models": ["my-custom-video-model"],
+            "models_catalog": [
+                {
+                    "id": "my-custom-video-model",
+                    "name": "自定义视频专线",
+                    "is_custom": True,
+                    "media_type": "video",
+                    "capabilities": ["text2video", "img2video"],
+                    "aspect_ratios": ["16:9", "9:16"],
+                    "durations": [5, 10],
+                }
+            ],
+        },
+    )
+    assert create_res.status_code == 201
+    acc_id = create_res.get_json()["id"]
+
+    # Mock OpenRouter /models response containing a brand-new full-modal model
+    mock_or_resp = MagicMock()
+    mock_or_resp.status_code = 200
+    mock_or_resp.json.return_value = {
+        "data": [
+            {
+                "id": "google/gemini-omni-1.2-flash",
+                "name": "Google: Gemini Omni 1.2 Flash",
+                "architecture": {
+                    "modality": "text+image+audio+video->text+image+audio+video",
+                    "input_modalities": ["text", "image", "audio", "video"],
+                    "output_modalities": ["text", "image", "audio", "video"],
+                },
+                "context_length": 1048576,
+            },
+            {
+                "id": "acme/unseen-tri-modal",
+                "name": "Acme Tri-Modal",
+                "architecture": {
+                    "input_modalities": ["text", "image"],
+                    "output_modalities": ["text", "image", "video"],
+                },
+            },
+        ]
+    }
+
+    with patch("requests.get", return_value=mock_or_resp):
+        sync_res = client.post(f"/api/admin/accounts/{acc_id}/sync-models", headers=admin_hdr)
+    assert sync_res.status_code == 200
+    sync_body = sync_res.get_json()
+    assert sync_body["ok"] is True
+    assert sync_body["preserved_custom_count"] == 1
+
+    # Verify both official synced models AND preserved custom model exist after GET
+    detail = client.get(f"/api/admin/accounts/{acc_id}", headers=admin_hdr).get_json()["account"]
+    by_id = {m["id"]: m for m in detail["models_catalog"]}
+    assert "my-custom-video-model" in by_id
+    assert by_id["my-custom-video-model"]["is_custom"] is True
+    assert "my-custom-video-model" in detail["enabled_models"]
+
+    assert "acme/unseen-tri-modal" in by_id
+    tri = by_id["acme/unseen-tri-modal"]
+    assert tri["media_type"] == "multimodal"
+    assert set(tri["output_modalities"]) == {"text", "image", "video"}
+    assert "text2video" in tri["capabilities"]
+    assert "text2image" in tri["capabilities"]
+    assert "text_chat" in tri["capabilities"]
+
+    # PUT account WITHOUT sending official_meta in payload must carry forward DB official_meta
+    stripped_catalog = [
+        {"id": m["id"], "name": m["name"], "is_custom": m["is_custom"], "capabilities": m["capabilities"]}
+        for m in detail["models_catalog"]
+    ]
+    upd_res = client.put(
+        f"/api/admin/accounts/{acc_id}",
+        headers=admin_hdr,
+        json={
+            "name": "OpenRouter Prod v2",
+            "enabled_models": ["google/gemini-omni-1.2-flash", "acme/unseen-tri-modal", "my-custom-video-model"],
+            "models_catalog": stripped_catalog,
+        },
+    )
+    assert upd_res.status_code == 200
+    after_upd = client.get(f"/api/admin/accounts/{acc_id}", headers=admin_hdr).get_json()["account"]
+    tri_after = next(m for m in after_upd["models_catalog"] if m["id"] == "acme/unseen-tri-modal")
+    assert tri_after["media_type"] == "multimodal"
+    assert set(tri_after["output_modalities"]) == {"text", "image", "video"}
+    assert "text2video" in tri_after["capabilities"] and "text2image" in tri_after["capabilities"]
+
+    # Scheme A invariant: official model capabilities cannot be overwritten via single-model PUT
+    ro_res = client.put(
+        f"/api/admin/accounts/{acc_id}/models/google/gemini-omni-1.2-flash",
+        headers=admin_hdr,
+        json={"name": "Omni Flash 别名", "capabilities": ["text2image"], "media_type": "image"},
+    )
+    assert ro_res.status_code == 200
+    ro_model = ro_res.get_json()["model"]
+    assert ro_model["name"] == "Omni Flash 别名"
+    assert ro_model["media_type"] == "multimodal"
+    assert "text2video" in ro_model["capabilities"]
+
+
+def test_v269_multimodal_adapter_mode_first_routing_and_openrouter_chat_image():
+    """Verify mode-first routing on Google & OpenAI/OpenRouter adapters, plus OpenRouter chat-image extraction."""
+    import provider_registry
+    from adapters.base import GenerationRequest
+    from adapters.google_adapter import GoogleProviderAdapter
+    from adapters.openai_adapter import OpenAIProviderAdapter
+
+    # 1. OpenRouter /chat/completions image generation for google/gemini-omni-1.2-flash
+    or_variant = provider_registry.get_variant("openai_compatible")
+    or_adapter = OpenAIProviderAdapter(
+        or_variant,
+        {"api_key": "sk-or-test", "custom_base_url": "https://openrouter.ai/api/v1"},
+    )
+    fake_png = _make_png_bytes(64, 64)
+    fake_b64 = base64.b64encode(fake_png).decode("ascii")
+    mock_post = MagicMock()
+    mock_post.status_code = 200
+    mock_post.json.return_value = {
+        "choices": [
+            {
+                "message": {
+                    "role": "assistant",
+                    "content": "Here is your image.",
+                    "images": [{"type": "image_url", "image_url": {"url": f"data:image/png;base64,{fake_b64}"}}],
+                }
+            }
+        ],
+        "usage": {"prompt_tokens": 12, "completion_tokens": 34, "total_tokens": 46},
+    }
+
+    omni_meta = {"protocol": "openai_multimodal", "media_type": "multimodal"}
+    with patch("requests.post", return_value=mock_post) as patched_post:
+        res_img = or_adapter.generate(
+            GenerationRequest(mode="text2image", model_id="google/gemini-omni-1.2-flash", prompt="a neon cat", aspect_ratio="16:9"),
+            omni_meta,
+        )
+        assert res_img.media_type == "image"
+        assert res_img.content_bytes == fake_png
+        called_url = patched_post.call_args[0][0]
+        called_json = patched_post.call_args[1]["json"]
+        assert called_url.endswith("/chat/completions")
+        assert called_json["modalities"] == ["image", "text"]
+
+    # 2. Google adapter mode-first routing for gemini-omni-1.2-flash (chat / image / video)
+    g_variant = provider_registry.get_variant("google_gemini_api")
+    g_adapter = GoogleProviderAdapter(g_variant, {"api_key": "g-test-key"})
+    g_meta = {"protocol": "gemini_multimodal", "media_type": "multimodal"}
+
+    with patch.object(g_adapter, "_run_gemini_chat", return_value="CHAT_OK") as m_chat,          patch.object(g_adapter, "_run_gemini_image", return_value="IMG_OK") as m_img,          patch.object(g_adapter, "_run_gemini_video", return_value="VID_OK") as m_vid:
+        assert g_adapter.generate(GenerationRequest(mode="text_chat", model_id="gemini-omni-1.2-flash", prompt="hi"), g_meta) == "CHAT_OK"
+        assert g_adapter.generate(GenerationRequest(mode="text2image", model_id="gemini-omni-1.2-flash", prompt="cat"), g_meta) == "IMG_OK"
+        assert g_adapter.generate(GenerationRequest(mode="text2video", model_id="gemini-omni-1.2-flash", prompt="dog"), g_meta) == "VID_OK"
+        assert m_chat.call_count == 1
+        assert m_img.call_count == 1
+        assert m_vid.call_count == 1
