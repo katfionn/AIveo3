@@ -8,31 +8,36 @@
   }
 
   const CAP_GROUPS = {
-    video: ["text2video", "img2video", "video_edit"],
-    image: ["text2image", "image_edit"],
-    chat: ["text_chat"],
+    video: ["text2video", "img2video", "first_last_frame", "ref2video", "video_edit", "video_extend"],
+    image: ["text2image", "ref2image", "image_edit"],
   };
 
   const MODE_HINTS = {
     text2video: "纯文本描述生成视频",
     img2video: "首帧参考图驱动视频生成",
-    video_edit: "源视频续写、首尾帧过渡或重绘",
+    first_last_frame: "指定首帧与尾帧平滑过渡生成视频",
+    ref2video: "多图或主体/视频参考驱动一致生成视频",
+    video_edit: "源视频编辑、重绘与风格重构",
+    video_extend: "基于源视频自然续写延展后续镜头",
     text2image: "文生高清图像与调色控制",
-    image_edit: "原图修改、风格重构与局部重绘",
+    ref2image: "多参考图垫图融合与风格/主体参考生图",
+    image_edit: "原图修改、指令修图与局部画布重绘",
     tvc: "视频创作模板",
     ecommerce: "图片创作模板",
-    text_chat: "多轮文本对话与创意策划（由后台优先级自动路由）",
   };
 
   const MODE_LABELS = {
     text2video: "文生视频",
     img2video: "图生视频",
+    first_last_frame: "首尾帧生视频",
+    ref2video: "参考生视频",
     video_edit: "视频编辑",
+    video_extend: "视频续写",
     text2image: "文生图",
+    ref2image: "参考生图",
     image_edit: "图片编辑",
     tvc: "视频模板",
     ecommerce: "图片模板",
-    text_chat: "文本对话",
   };
 
   const STRUCTURED_FIELD_LABELS = {
@@ -346,6 +351,9 @@
     mentionQuery: "",
     // Dual-mode canvas edit state
     compositeInpaintActive: false,
+    // Dynamic capability gating (capabilities that have >=1 enabled model)
+    supportedCaps: new Set(),
+    supportedCapsLoaded: false,
   };
 
   function esc(str) {
@@ -418,31 +426,56 @@
       toast(e?.message || "加载会话失败", true);
     }
 
+    await refreshSupportedCapabilities(false);
+    if (state.supportedCapsLoaded && state.supportedCaps.size > 0 && !isCapabilitySupported(state.mode)) {
+      const firstAvail = getFirstSupportedMode(state.group) || getFirstSupportedMode("video") || getFirstSupportedMode("image");
+      if (firstAvail) {
+        state.mode = firstAvail;
+        state.group = groupForMode(firstAvail);
+      }
+    }
+
     await switchMode(state.mode, { preserveTemplate: !!state.selectedTemplate });
     syncComposerClearance();
     scrollToLatest("instant");
     refreshPortfolioCount();
-
-    // Idle pre-warm all capability model lists so switching modes is 0ms instant
-    prewarmModelsCache();
   }
 
-  function prewarmModelsCache() {
-    const allModes = ["text2video", "img2video", "video_edit", "text2image", "image_edit", "tvc", "ecommerce", "text_chat"];
-    const run = () => {
-      allModes.forEach((cap, idx) => {
-        if (cap === state.mode) return;
-        const path = `/api/models?capability=${encodeURIComponent(cap)}`;
-        if (getCached(path, 60000)) return;
-        setTimeout(() => {
-          request(path).catch(() => {});
-        }, 120 * idx);
-      });
-    };
-    if (window.requestIdleCallback) {
-      window.requestIdleCallback(run, { timeout: 1500 });
-    } else {
-      setTimeout(run, 400);
+  function isCapabilitySupported(cap) {
+    if (!state.supportedCapsLoaded || state.supportedCaps.size === 0) return true;
+    if (cap === "tvc") return CAP_GROUPS.video.some((c) => state.supportedCaps.has(c));
+    if (cap === "ecommerce") return CAP_GROUPS.image.some((c) => state.supportedCaps.has(c));
+    return state.supportedCaps.has(cap);
+  }
+
+  function getSupportedModesForGroup(group) {
+    const all = CAP_GROUPS[group] || [];
+    if (!state.supportedCapsLoaded || state.supportedCaps.size === 0) return all;
+    return all.filter((c) => state.supportedCaps.has(c));
+  }
+
+  function getFirstSupportedMode(group) {
+    const list = getSupportedModesForGroup(group);
+    return list.length ? list[0] : null;
+  }
+
+  async function refreshSupportedCapabilities(force = false) {
+    try {
+      if (force) invalidateCache("/api/models");
+      const res = await cachedRequest("/api/models", { ttlMs: force ? 0 : 60000 });
+      const caps = new Set();
+      if (Array.isArray(res.supported_capabilities)) {
+        res.supported_capabilities.forEach((c) => caps.add(c));
+      } else {
+        (res.models || []).forEach((m) => {
+          (m.capabilities || []).forEach((c) => caps.add(c));
+        });
+      }
+      state.supportedCaps = caps;
+      state.supportedCapsLoaded = true;
+      renderCapabilityGroups();
+    } catch (_e) {
+      // Keep graceful fallback if request fails
     }
   }
 
@@ -703,7 +736,7 @@
         state.group = grp;
         state.selectedTemplate = null;
         updateTemplateTriggerUI();
-        const firstMode = (CAP_GROUPS[grp] || ["text2video"])[0];
+        const firstMode = getFirstSupportedMode(grp) || (CAP_GROUPS[grp] || ["text2video"])[0];
         closeComposerPopovers();
         switchMode(firstMode);
       };
@@ -730,10 +763,7 @@
     if (modBtn) {
       modBtn.onclick = (e) => {
         e.stopPropagation();
-        if (state.mode === "text_chat") {
-          toast("文本模型由后台路由优先级自动调度，不支持手动切换");
-          return;
-        }
+
         const pop = document.getElementById("composer-model-popover");
         const bd = document.getElementById("composer-model-backdrop");
         const isOpen = pop && !pop.classList.contains("hidden");
@@ -881,7 +911,8 @@
   function renderSubmodePopover() {
     const list = document.getElementById("composer-submode-list");
     if (!list) return;
-    const allowed = CAP_GROUPS[state.group] || ["text2video"];
+    const supported = getSupportedModesForGroup(state.group);
+    const allowed = supported.length ? supported : (CAP_GROUPS[state.group] || ["text2video"]);
     list.innerHTML = allowed
       .map((modeId) => {
         const meta = getModeBadgeMeta(modeId);
@@ -914,7 +945,7 @@
     const el = document.getElementById("composer-settings-summary");
     if (!el) return;
     const m = state.mode;
-    const isVideo = m === "text2video" || m === "img2video" || m === "video_edit";
+    const isVideo = ["text2video", "img2video", "first_last_frame", "ref2video", "video_edit", "video_extend"].includes(m);
     if (m === "ecommerce") {
       el.textContent = `${state.aspectRatio} · 模板`;
     } else if (m === "tvc") {
@@ -1585,10 +1616,17 @@
   }
 
   function renderCapabilityGroups() {
+    const hasAnyConfigured = state.supportedCapsLoaded && state.supportedCaps.size > 0;
     document.querySelectorAll("#cap-group-tabs .domain-rail-btn").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.group === state.group);
+      const grp = btn.dataset.group;
+      btn.classList.toggle("active", grp === state.group);
+      if (hasAnyConfigured && CAP_GROUPS[grp]) {
+        const grpHasModels = CAP_GROUPS[grp].some((c) => state.supportedCaps.has(c));
+        btn.classList.toggle("hidden", !grpHasModels);
+      } else {
+        btn.classList.remove("hidden");
+      }
     });
-    const isChat = state.mode === "text_chat";
     const meta = getModeBadgeMeta(state.mode);
     const subIco = document.getElementById("composer-submode-icon");
     const subLbl = document.getElementById("composer-submode-label");
@@ -1596,11 +1634,11 @@
     if (subLbl) subLbl.textContent = MODE_LABELS[state.mode] || state.mode;
     ["composer-template-btn", "composer-palette-btn", "composer-settings-btn"].forEach((id) => {
       const el = document.getElementById(id);
-      if (el) el.classList.toggle("hidden", isChat);
+      if (el) el.classList.remove("hidden");
     });
     const submitBtn = document.getElementById("studio-submit-btn");
     if (submitBtn && !submitBtn.disabled) {
-      submitBtn.innerHTML = `${ico("sparkles", "ui-ico-sm")}<span>${isChat ? "发送对话" : "开始生成"}</span>`;
+      submitBtn.innerHTML = `${ico("sparkles", "ui-ico-sm")}<span>开始生成</span>`;
     }
   }
 
@@ -1608,27 +1646,16 @@
     const lbl = document.getElementById("composer-model-label");
     const modBtn = document.getElementById("composer-model-btn");
     if (!lbl) return;
-    const isChat = state.mode === "text_chat";
     if (modBtn) {
-      modBtn.classList.toggle("is-auto-routed", isChat);
+      modBtn.classList.remove("is-auto-routed");
       const chev = modBtn.querySelector(".ctl-chevron");
-      if (chev) chev.style.display = isChat ? "none" : "";
+      if (chev) chev.style.display = "";
     }
     if (loading) {
       lbl.textContent = "加载模型...";
       return;
     }
     const cur = getSelectedModelObject();
-    if (isChat) {
-      if (cur) {
-        lbl.textContent = `自动路由 · ${cur.model_name || cur.model_id}`;
-        lbl.title = `按后台渠道优先级自动调用：${cur.model_name} · ${cur.account_name}（不可手动切换）`;
-      } else {
-        lbl.textContent = "未配置文本模型";
-        lbl.title = "请在管理后台「模型管理」启用文本对话模型";
-      }
-      return;
-    }
     if (cur) {
       lbl.textContent = cur.model_name || cur.model_id;
       lbl.title = `${cur.model_name} · ${cur.account_name}`;
@@ -1810,8 +1837,8 @@
 
   async function refreshModels(force = true) {
     if (force) invalidateCache("/api/models");
+    await refreshSupportedCapabilities(force);
     await loadModelsForCapability(state.mode, force);
-    prewarmModelsCache();
   }
 
   /* Compact Visual Media Slot Chip (rendered inside #composer-media-strip) */
@@ -1912,6 +1939,17 @@
 
     if (m === "img2video") {
       strip.innerHTML = renderMediaSlotChip("first_frame", "首帧图", true, "image/*");
+    } else if (m === "first_last_frame") {
+      strip.innerHTML =
+        renderMediaSlotChip("ref_image_1", "首帧图片", true, "image/*") +
+        renderMediaSlotChip("last_frame_media_id", "尾帧图片", true, "image/*");
+    } else if (m === "ref2video") {
+      strip.innerHTML =
+        renderMediaSlotChip("ref_image_1", "参考图 / 主体", false, "image/*") +
+        renderMediaSlotChip("source_media_id", "参考视频", false, "video/*");
+    } else if (m === "video_extend") {
+      strip.innerHTML =
+        renderMediaSlotChip("source_media_id", "源视频", true, "video/*", state.editTargetMedia);
     } else if (m === "video_edit") {
       strip.innerHTML = `
         ${renderMediaSlotChip("source_media_id", "源视频", true, "video/*", state.editTargetMedia)}
@@ -1919,6 +1957,10 @@
         ${renderBrushControlHtml()}
       `;
       bindBrushControls();
+    } else if (m === "ref2image") {
+      strip.innerHTML =
+        renderMediaSlotChip("ref_image_1", "主参考图", true, "image/*") +
+        renderMediaSlotChip("extra_ref_image", "辅参考图", false, "image/*");
     } else if (m === "image_edit") {
       strip.innerHTML = `
         ${renderMediaSlotChip("source_media_id", "源图片", true, "image/*", state.editTargetMedia)}
@@ -1936,8 +1978,6 @@
         renderMediaSlotChip("product_image_id", "主体图片", true, "image/*") +
         renderMediaSlotChip("model_image_id", "模特参考", false, "image/*") +
         renderMediaSlotChip("composition_ref_id", "构图参考", false, "image/*");
-    } else if (m === "text_chat") {
-      strip.innerHTML = `<span class="composer-strip-tip muted-text">文本上下文由后台优先文本模型维护与压缩 · Enter 发送 · Shift+Enter 换行</span>`;
     } else {
       strip.innerHTML = `<span class="composer-strip-tip muted-text">输入 @ 引用历史素材（发送时自动携带素材 ID） · Enter 发送 · Shift+Enter 换行</span>`;
     }
@@ -2028,12 +2068,15 @@
     const placeholders = {
       text2video: "描述画面主体、光影氛围、镜头运动与叙事节奏...",
       img2video: "上传首帧图后，描述镜头推进、主体动作与光影变化...",
-      video_edit: "输入视频编辑或续写指令（留空则自动识别修改意图）...",
+      first_last_frame: "上传首帧与尾帧后，描述中间过渡运镜与动作变化...",
+      ref2video: "上传参考图/视频后，描述主体动作、场景与镜头表现...",
+      video_edit: "输入视频编辑指令（留空则自动识别修改意图）...",
+      video_extend: "输入视频续写指令（留空则自动识别续写意图）...",
       text2image: "描述你想生成的画面构图、光影质感与细节...",
+      ref2image: "上传参考图后，描述你想融合生成的新画面构图与风格...",
       image_edit: "输入图片编辑指令（留空则自动识别修改意图）...",
-      text_chat: "输入你想讨论的问题、分镜构思或提示词润色需求...",
     };
-    const isPromptOptional = m === "image_edit" || m === "video_edit";
+    const isPromptOptional = ["image_edit", "video_edit", "video_extend"].includes(m);
 
     container.innerHTML = `
       <div class="composer-prompt-wrap">
@@ -2053,26 +2096,14 @@
   async function handleGenerateSubmit(e) {
     e.preventDefault();
     if (!requireNonGuest("发起 AI 创作生成")) return;
-    let account_id = "";
-    let model_id = "";
-    if (state.mode === "text_chat") {
-      if (!state.models.length) {
-        toast("后台尚未配置并启用可用的文本对话模型", true);
-        return;
-      }
-      // Backend strictly routes by channel priority
-      account_id = "";
-      model_id = "";
-    } else {
-      const selVal = document.getElementById("model-select").value;
-      if (!selVal || !selVal.includes("::")) {
-        toast("请先选择可用模型", true);
-        return;
-      }
-      [account_id, model_id] = selVal.split("::");
+    const selVal = document.getElementById("model-select").value;
+    if (!selVal || !selVal.includes("::")) {
+      toast("请先选择可用模型", true);
+      return;
     }
+    const [account_id, model_id] = selVal.split("::");
     const fd = new FormData(e.target);
-    const paletteDirective = state.mode === "text_chat" ? "" : buildPaletteDirective();
+    const paletteDirective = buildPaletteDirective();
     const rawPrompt = (fd.get("prompt") || "").toString();
 
     const payload = {
@@ -2216,7 +2247,7 @@
       toast(err.message, true);
     } finally {
       btn.disabled = state.models.length === 0;
-      btn.innerHTML = `${ico("sparkles", "ui-ico-sm")}<span>${state.mode === "text_chat" ? "发送对话" : "开始生成"}</span>`;
+      btn.innerHTML = `${ico("sparkles", "ui-ico-sm")}<span>开始生成</span>`;
     }
   }
 
@@ -2661,9 +2692,11 @@
         `;
       } else if (media && media.thumb_url) {
         const isVideoMedia = media.media_type === "video";
+        const canEditThis = isVideoMedia ? isCapabilitySupported("video_edit") : isCapabilitySupported("image_edit");
+        const canI2v = isCapabilitySupported("img2video");
         const primaryActionHtml = isVideoMedia
           ? `<button class="btn-ghost btn-xs view-btn" type="button">${ico("play", "ui-ico-xs")}<span>高清播放</span></button>`
-          : `<button class="btn-ghost btn-xs i2v-btn" type="button">${ico("video", "ui-ico-xs")}<span>视频创作</span></button>`;
+          : (canI2v ? `<button class="btn-ghost btn-xs i2v-btn" type="button">${ico("video", "ui-ico-xs")}<span>视频创作</span></button>` : "");
         const dlHref = `${mediaUrlWithAuth(media.file_url)}${media.file_url.includes("?") ? "&" : "?"}download=1`;
 
         aiBodyHtml = `
@@ -2674,7 +2707,7 @@
                    onload="this.classList.add('loaded');if(this.naturalWidth&&this.naturalHeight){this.parentElement.style.aspectRatio=this.naturalWidth+' / '+this.naturalHeight;}if(this.previousElementSibling)this.previousElementSibling.style.display='none';" />
               ${isVideoMedia ? `<div class="play-overlay">${ico("play", "ui-ico-lg")}</div>` : ""}
               <a class="media-corner-download-btn" href="${dlHref}" download title="${isVideoMedia ? "下载原视频" : "下载原图"}" aria-label="${isVideoMedia ? "下载原视频" : "下载原图"}" onclick="event.stopPropagation()">${ico("download", "ui-ico-sm")}</a>
-              <button class="media-corner-edit-btn edit-btn" type="button">${ico(isVideoMedia ? "sparkles" : "edit", "ui-ico-xs")}<span>${isVideoMedia ? "编辑视频" : "编辑图片"}</span></button>
+              ${canEditThis ? `<button class="media-corner-edit-btn edit-btn" type="button">${ico(isVideoMedia ? "sparkles" : "edit", "ui-ico-xs")}<span>${isVideoMedia ? "编辑视频" : "编辑图片"}</span></button>` : ""}
             </div>
           </div>
           <div class="asset-actions">
@@ -2718,7 +2751,7 @@
               <span class="muted-text" style="font-size:11px;">我</span>
             </div>
             <div class="user-bubble" style="max-width:100%;">
-              ${buildUserInputHtml(msg)}
+              <div class="user-msg-collapsible">${buildUserInputHtml(msg)}</div>
             </div>
           </div>
         </div>
@@ -2815,6 +2848,23 @@
     });
 
     feed.replaceChildren(frag);
+    // Auto-collapse long user messages (> 128px) with expand/collapse toggle
+    requestAnimationFrame(() => {
+      feed.querySelectorAll(".user-msg-collapsible").forEach((box) => {
+        if (box.scrollHeight > 128) {
+          box.classList.add("is-collapsed");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "user-msg-collapse-btn";
+          btn.textContent = "展开全部";
+          btn.onclick = () => {
+            const collapsed = box.classList.toggle("is-collapsed");
+            btn.textContent = collapsed ? "展开全部" : "收起";
+          };
+          box.parentElement.appendChild(btn);
+        }
+      });
+    });
     updateScrollLatestBtn();
   }
 
