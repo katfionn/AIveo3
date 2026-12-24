@@ -1,51 +1,45 @@
-"""Provider registry loader & dynamic endpoint/model resolver."""
+"""Provider & variant catalog loader, live API model discovery, and capability-based model filtering."""
 
 import json
 import os
-import time
 from typing import Any, Dict, List, Optional
 
 import requests
 
+import model_capabilities
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-PROVIDERS_CONFIG_PATH = os.getenv(
-    "PROVIDERS_CONFIG_PATH",
-    os.path.join(BASE_DIR, "providers.json"),
-)
+PROVIDERS_JSON_PATH = os.path.join(BASE_DIR, "providers.json")
 
-_CACHE: Dict[str, Any] = {"mtime": None, "data": None}
+_CACHE: Optional[Dict[str, Any]] = None
 
 
-def load_providers_config() -> Dict[str, Any]:
-    """Load providers.json with automatic mtime-based hot reload."""
-    mtime = os.path.getmtime(PROVIDERS_CONFIG_PATH)
-    if _CACHE["data"] is not None and _CACHE["mtime"] == mtime:
-        return _CACHE["data"]
-    with open(PROVIDERS_CONFIG_PATH, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    _CACHE["mtime"] = mtime
-    _CACHE["data"] = data
-    return data
+def load_providers_config(force_reload: bool = False) -> Dict[str, Any]:
+    global _CACHE
+    if _CACHE is None or force_reload:
+        with open(PROVIDERS_JSON_PATH, "r", encoding="utf-8") as f:
+            _CACHE = json.load(f)
+    return _CACHE
 
 
 def list_capabilities() -> List[Dict[str, Any]]:
-    return load_providers_config().get("capabilities", [])
-
-
-def list_providers() -> List[Dict[str, Any]]:
-    return load_providers_config().get("providers", [])
+    """Return the 5 core creative capabilities (tvc & ecommerce are templates, not model capability tags)."""
+    return list(model_capabilities.CORE_CAPABILITIES)
 
 
 def get_variant(variant_id: str) -> Optional[Dict[str, Any]]:
-    for provider in list_providers():
+    cfg = load_providers_config()
+    for provider in cfg.get("providers", []):
         for variant in provider.get("variants", []):
             if variant["id"] == variant_id:
                 merged = dict(variant)
                 merged["provider_id"] = provider["id"]
                 merged["provider_name"] = provider["name"]
                 merged["vendor"] = provider["vendor"]
+                merged["docs_url"] = provider.get("docs_url", "")
                 return merged
     return None
+
 
 
 def get_model_meta(variant_id: str, model_id: str) -> Optional[Dict[str, Any]]:
@@ -55,7 +49,7 @@ def get_model_meta(variant_id: str, model_id: str) -> Optional[Dict[str, Any]]:
     for m in variant.get("models", []):
         if m["id"] == model_id:
             return dict(m)
-    return None
+    return infer_model_meta(variant, model_id)
 
 
 def resolve_base_url(variant: Dict[str, Any], credentials: Dict[str, Any]) -> str:
@@ -64,7 +58,6 @@ def resolve_base_url(variant: Dict[str, Any], credentials: Dict[str, Any]) -> st
     if custom:
         return custom
     template = variant.get("base_url", "")
-    # Fill template variables safely
     safe_vars = {k: str(v).strip() for k, v in credentials.items() if v is not None}
     for field in variant.get("config_fields", []):
         if field["key"] not in safe_vars and "default" in field:
@@ -100,309 +93,248 @@ def resolve_endpoint(
     return base_url + formatted_rel
 
 
+def _normalize_capability_id(cap: str) -> Optional[str]:
+    c = str(cap or "").strip().lower()
+    if c == "image2video":
+        c = "img2video"
+    if c in model_capabilities.CORE_CAPABILITY_IDS:
+        return c
+    return None
 
 
-VIDEO_CAPABILITIES = {"text2video", "img2video", "video_edit", "tvc"}
-IMAGE_CAPABILITIES = {"text2image", "image_edit", "ecommerce"}
-
-
-def infer_mask_edit_support(
+def infer_model_meta(
     variant: Dict[str, Any],
     model_id: str,
-    media_type: str,
-    capabilities: Optional[List[str]] = None,
-    protocol: str = "",
-) -> bool:
-    """Detect whether a model natively supports brush/mask inpainting edits."""
-    caps = list(capabilities or [])
-    if media_type != "image" or "image_edit" not in caps:
-        return False
-    mid = (model_id or "").lower()
-    proto = (protocol or "").lower()
-    # Explicitly non-mask text-to-image-only models
-    if any(k in mid for k in ("dall-e-3", "dalle-3", "imagen-3.0-generate", "imagen-4.0-generate", "imagen-4.0-fast", "imagen-4.0-ultra")):
-        return False
-    # Known mask/inpainting capable models
-    if any(k in mid for k in (
-        "gpt-image", "dall-e-2", "dalle-2", "inpaint", "imageedit", "image-edit",
-        "x-painting", "capability", "edit", "flux-fill", "kontext",
-        "gemini-2.0-flash", "gemini-2.5-flash-image", "gemini-3-pro-image", "nano-banana",
-    )):
-        return True
-    # Protocol-level support
-    if proto in ("openai_images", "gemini_image", "gemini_generate_content_image", "dashscope_image_edit"):
-        return True
-    return False
-
-
-def infer_model_meta(variant: Dict[str, Any], model_id: str, display_name: str = "") -> Dict[str, Any]:
-    """Dynamically infer media capabilities & protocol for any model returned by an upstream API."""
-    # If providers.json has known metadata hints for this exact model ID, use as baseline
-    for known in variant.get("models", []):
-        if known["id"] == model_id:
-            out = dict(known)
-            if display_name:
-                out["name"] = display_name
-            out["recommended_media"] = True
-            detected_mask = infer_mask_edit_support(
-                variant,
-                model_id,
-                out.get("media_type", "image"),
-                out.get("capabilities", []),
-                out.get("protocol", ""),
-            )
-            out["detected_mask_edit"] = detected_mask
-            out.setdefault("supports_mask_edit", detected_mask)
-            return out
-
-    mid = model_id.lower()
-    vendor = (variant.get("vendor") or "").lower()
-    vid = (variant.get("id") or "").lower()
-
-    is_video = any(k in mid for k in ("veo", "sora", "t2v", "i2v", "kf2v", "video", "wan2.", "wan-2", "kling", "runway", "luma", "minimax", "cogvideo"))
-    is_image = any(k in mid for k in ("imagen", "gpt-image", "dall-e", "dalle", "t2i", "imageedit", "image-edit", "wanx", "flux", "qwen-image", "sdxl", "stable-diffusion", "image"))
-    if is_video and "image" in mid and "i2v" not in mid and "kf2v" not in mid:
-        is_video = False
-
-    if is_video:
-        media_type = "video"
-        caps = ["text2video", "img2video", "video_edit", "tvc"]
-        aspect_ratios = ["16:9", "9:16", "1:1"]
-        durations = [4, 5, 6, 8]
-        if vendor == "google":
-            protocol = "veo_predict"
-        elif vendor == "openai":
-            protocol = "openai_videos"
-        else:
-            protocol = "dashscope_video"
-        recommended_media = True
-    elif is_image:
-        media_type = "image"
-        caps = ["text2image", "image_edit", "ecommerce"]
-        aspect_ratios = ["1:1", "3:4", "4:3", "16:9", "9:16"]
-        durations = []
-        if vendor == "google":
-            protocol = "gemini_image" if "gemini" in mid else "imagen_predict"
-        elif vendor == "openai":
-            protocol = "openai_images"
-        else:
-            protocol = "dashscope_image_edit" if ("edit" in mid or "painting" in mid) else "dashscope_image"
-        recommended_media = True
-    else:
-        # Non-obvious custom/gateway model: default to image selectable so admin can enable if needed
-        media_type = "image"
-        caps = ["text2image", "image_edit", "ecommerce"]
-        aspect_ratios = ["1:1", "16:9", "9:16"]
-        durations = []
-        protocol = "openai_images" if vendor == "openai" else ("imagen_predict" if vendor == "google" else "dashscope_image")
-        recommended_media = False
-
-    detected_mask = infer_mask_edit_support(variant, model_id, media_type, caps, protocol)
-    return {
-        "id": model_id,
-        "name": display_name or model_id,
-        "media_type": media_type,
-        "protocol": protocol,
-        "capabilities": caps,
-        "aspect_ratios": aspect_ratios,
-        "durations": durations,
-        "estimated_cost_usd": 0.0,
-        "recommended_media": recommended_media,
-        "detected_mask_edit": detected_mask,
-        "supports_mask_edit": detected_mask,
-    }
-
-
-def normalize_model_meta(variant: Dict[str, Any], raw_model: Dict[str, Any]) -> Dict[str, Any]:
-    """Ensure every persisted or submitted model entry has complete, crash-safe metadata."""
-    model_id = str(raw_model.get("id") or "").strip()
-    display_name = str(raw_model.get("name") or "").strip()
-    base = infer_model_meta(variant, model_id, display_name)
-
-    merged = dict(base)
-    for k, v in raw_model.items():
-        if v is not None:
-            merged[k] = v
-
-    # Normalize capabilities (fix legacy typo "image2video" -> "img2video")
-    raw_caps = merged.get("capabilities")
-    if isinstance(raw_caps, list):
-        clean_caps: List[str] = []
-        for c in raw_caps:
-            cs = str(c or "").strip()
-            if cs == "image2video":
-                cs = "img2video"
-            if cs and cs not in clean_caps:
-                clean_caps.append(cs)
-        merged["capabilities"] = clean_caps
-    else:
-        merged["capabilities"] = list(base.get("capabilities", []))
-
-    # Guarantee media_type even if omitted by older UI saves
-    media_type = str(raw_model.get("media_type") or "").strip().lower()
-    if media_type not in ("video", "image"):
-        caps_set = set(merged["capabilities"])
-        has_vid = bool(caps_set & VIDEO_CAPABILITIES)
-        has_img = bool(caps_set & IMAGE_CAPABILITIES)
-        if has_vid and not has_img:
-            media_type = "video"
-        elif has_img and not has_vid:
-            media_type = "image"
-        else:
-            media_type = base.get("media_type", "image")
-    merged["media_type"] = media_type
-
-    if not merged.get("name"):
-        merged["name"] = model_id
-    if not merged.get("protocol"):
-        merged["protocol"] = base.get("protocol")
-    if not isinstance(merged.get("aspect_ratios"), list) or not merged.get("aspect_ratios"):
-        merged["aspect_ratios"] = list(base.get("aspect_ratios", ["16:9", "9:16", "1:1"]))
-    if not isinstance(merged.get("durations"), list):
-        merged["durations"] = list(base.get("durations", [5] if media_type == "video" else []))
-    try:
-        merged["estimated_cost_usd"] = float(merged.get("estimated_cost_usd") or 0.0)
-    except (TypeError, ValueError):
-        merged["estimated_cost_usd"] = 0.0
-
-    detected_mask = infer_mask_edit_support(
+    display_name: Optional[str] = None,
+    raw_api_meta: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Infer authoritative metadata for a model ID using official API metadata + curated multi-provider DB."""
+    mid = str(model_id or "").strip()
+    meta = model_capabilities.resolve_model_capabilities(
         variant,
-        model_id,
-        media_type,
-        merged["capabilities"],
-        str(merged.get("protocol") or ""),
+        mid,
+        display_name=display_name,
+        raw_api_meta=raw_api_meta,
     )
-    merged["detected_mask_edit"] = detected_mask
-    if "supports_mask_edit" in raw_model and raw_model["supports_mask_edit"] is not None:
-        merged["supports_mask_edit"] = bool(raw_model["supports_mask_edit"])
+    # Merge cost/display name hint from static providers.json if exact match exists
+    for m in variant.get("models", []):
+        if m.get("id") == mid:
+            if not display_name and m.get("name"):
+                meta["name"] = m["name"]
+            if m.get("estimated_cost_usd") is not None:
+                meta["estimated_cost_usd"] = float(m["estimated_cost_usd"])
+            break
+    return meta
+
+
+def normalize_model_meta(variant: Dict[str, Any], item: Dict[str, Any]) -> Dict[str, Any]:
+    """Ensure a model metadata dict has all required fields.
+
+    - Non-custom models: authoritative capabilities, media_type, protocol, mask_mode & parameter constraints
+      come from official API + curated knowledge base (prevents broken/misrouted tags).
+    - Custom models (`is_custom=True`): preserve admin-configured capabilities, media_type, mask_mode & brush toggle.
+    """
+    mid = str(item.get("id") or "").strip()
+    inferred = infer_model_meta(
+        variant,
+        mid,
+        display_name=item.get("name"),
+        raw_api_meta=item.get("_raw_api_meta"),
+    )
+    is_custom = bool(item.get("is_custom", False))
+    merged = dict(inferred)
+    merged["id"] = mid
+    merged["name"] = str(item.get("name") or inferred["name"] or mid).strip()
+    merged["is_custom"] = is_custom
+
+    if item.get("estimated_cost_usd") is not None:
+        try:
+            merged["estimated_cost_usd"] = float(item["estimated_cost_usd"])
+        except (TypeError, ValueError):
+            pass
+
+    if is_custom:
+        # Custom manually added model: respect admin's saved capabilities, media_type & canvas edit flag
+        raw_caps = item.get("capabilities")
+        if isinstance(raw_caps, list):
+            clean_caps = []
+            for c in raw_caps:
+                nc = _normalize_capability_id(c)
+                if nc and nc not in clean_caps:
+                    clean_caps.append(nc)
+            merged["capabilities"] = clean_caps
+
+        if item.get("media_type") in ("video", "image", "text", "audio"):
+            merged["media_type"] = item["media_type"]
+        elif merged["capabilities"]:
+            if any(c in ("text2video", "img2video", "video_edit") for c in merged["capabilities"]):
+                merged["media_type"] = "video"
+            elif any(c in ("text2image", "image_edit") for c in merged["capabilities"]):
+                merged["media_type"] = "image"
+
+        # Keep protocol consistent with media_type for custom models
+        vendor = str(variant.get("vendor") or "").lower()
+        if merged["media_type"] == "video":
+            merged["protocol"] = (
+                "veo_predict" if vendor == "google"
+                else ("dashscope_video" if vendor == "aliyun" else "openai_video")
+            )
+            if not merged.get("aspect_ratios"):
+                merged["aspect_ratios"] = ["16:9", "9:16", "1:1"]
+            if not merged.get("durations"):
+                merged["durations"] = [5, 10]
+            if not merged.get("attachment_slots"):
+                merged["attachment_slots"] = ["first_frame", "reference_image"]
+                merged["max_attachments"] = max(2, int(merged.get("max_attachments") or 2))
+        elif merged["media_type"] == "image":
+            merged["protocol"] = (
+                "gemini_image" if vendor == "google"
+                else ("dashscope_image" if vendor == "aliyun" else "openai_image")
+            )
+            if not merged.get("aspect_ratios"):
+                merged["aspect_ratios"] = ["1:1", "3:4", "4:3", "9:16", "16:9"]
+
+        if "supports_canvas_edit" in item:
+            supports_brush = bool(item["supports_canvas_edit"])
+            merged["supports_canvas_edit"] = supports_brush
+            if supports_brush:
+                merged["mask_mode"] = item.get("mask_mode") if item.get("mask_mode") in ("native_mask", "composite_inpaint") else "composite_inpaint"
+                if "image_edit" not in merged["capabilities"] and merged["media_type"] == "image":
+                    merged["capabilities"].append("image_edit")
+            else:
+                merged["mask_mode"] = "none"
+        merged["recommended_media"] = merged["media_type"] in ("video", "image") and bool(merged["capabilities"])
     else:
-        merged["supports_mask_edit"] = detected_mask
+        # Non-custom model: preserve optional aspect_ratios/durations override only if non-empty list
+        if isinstance(item.get("aspect_ratios"), list) and item["aspect_ratios"] and not merged["aspect_ratios"]:
+            merged["aspect_ratios"] = list(item["aspect_ratios"])
+        if isinstance(item.get("durations"), list) and item["durations"] and not merged["durations"]:
+            merged["durations"] = list(item["durations"])
+
     return merged
 
 
-def fetch_live_models_from_api(variant: Dict[str, Any], credentials: Dict[str, Any], timeout: int = 20) -> Dict[str, Any]:
-    """Fetch available models in real time from the upstream provider API (never hardcoded)."""
-    t0 = time.time()
-    vendor = (variant.get("vendor") or "").lower()
-    vid = (variant.get("id") or "").lower()
-    base_url = resolve_base_url(variant, credentials)
-    api_key = (credentials.get("api_key") or "").strip()
-    headers: Dict[str, str] = {"Accept": "application/json"}
-    params: Dict[str, Any] = {}
+def _build_proxies(credentials: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    proxy = (credentials.get("proxy_url") or "").strip()
+    return {"http": proxy, "https": proxy} if proxy else None
 
-    if vendor == "google" and "vertex" in vid:
-        token = (credentials.get("access_token") or api_key).strip()
-        if not token:
-            return {"ok": False, "models": [], "message": "缺少 Vertex AI Access Token，无法实时拉取模型"}
-        headers["Authorization"] = f"Bearer {token}"
-        url = f"{base_url}/publishers/google/models"
-    elif vendor == "google":
-        if not api_key:
-            return {"ok": False, "models": [], "message": "缺少 Google API Key，无法实时拉取模型"}
-        headers["x-goog-api-key"] = api_key
-        params["pageSize"] = 200
-        url = f"{base_url}/models"
-    elif vendor == "openai" and "azure" in vid:
-        if not api_key:
-            return {"ok": False, "models": [], "message": "缺少 Azure API Key，无法实时拉取模型"}
-        headers["api-key"] = api_key
-        api_ver = (credentials.get("api_version") or "2025-04-01-preview").strip()
-        params["api-version"] = api_ver
-        url = f"{base_url}/openai/models"
-    elif vendor == "aliyun":
-        if not api_key:
-            return {"ok": False, "models": [], "message": "缺少阿里云百炼 API Key，无法实时拉取模型"}
-        headers["Authorization"] = f"Bearer {api_key}"
-        if "compatible-mode" in base_url:
-            url = f"{base_url}/models"
-        elif "dashscope-intl.aliyuncs.com" in base_url:
-            url = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/models"
-        else:
-            url = "https://dashscope.aliyuncs.com/compatible-mode/v1/models"
-    else:
-        if not api_key:
-            return {"ok": False, "models": [], "message": "缺少 API Key，无法实时拉取模型"}
-        headers["Authorization"] = f"Bearer {api_key}"
-        org_id = (credentials.get("organization") or "").strip()
-        if org_id:
-            headers["OpenAI-Organization"] = org_id
-        url = f"{base_url}/models"
+
+def fetch_live_models_from_api(variant: Dict[str, Any], credentials: Dict[str, Any], timeout: int = 20) -> Dict[str, Any]:
+    """Fetch real available models directly from the configured provider API endpoint."""
+    vendor = variant["vendor"]
+    base_url = (credentials.get("custom_base_url") or variant.get("base_url") or "").strip().rstrip("/")
+    proxies = _build_proxies(credentials)
 
     try:
-        resp = requests.get(url, headers=headers, params=params, timeout=timeout)
-        latency_ms = int((time.time() - t0) * 1000)
-        if resp.status_code >= 400:
-            snippet = (resp.text or "")[:240].strip()
-            return {
-                "ok": False,
-                "models": [],
-                "endpoint_url": url,
-                "latency_ms": latency_ms,
-                "message": f"实时拉取模型失败 (HTTP {resp.status_code}): {snippet or resp.reason}",
-            }
-        payload = resp.json() if resp.content else {}
+        if vendor == "google":
+            if variant["id"] == "google_vertex_ai":
+                project_id = (credentials.get("project_id") or "").strip()
+                location = (credentials.get("location") or "us-central1").strip()
+                token = (credentials.get("access_token") or "").strip()
+                if not project_id or not token:
+                    return {"ok": False, "error": "请先填写 GCP Project ID 和 Access Token", "models": []}
+                url = base_url.format(project_id=project_id, location=location) + "/models"
+                headers = {"Authorization": f"Bearer {token}"}
+                resp = requests.get(url, headers=headers, proxies=proxies, timeout=timeout)
+            else:
+                api_key = (credentials.get("api_key") or "").strip()
+                if not api_key:
+                    return {"ok": False, "error": "请先填写 Gemini API Key", "models": []}
+                url = f"{base_url}/models"
+                resp = requests.get(url, params={"key": api_key, "pageSize": 200}, proxies=proxies, timeout=timeout)
+
+            if resp.status_code >= 400:
+                return {"ok": False, "error": f"拉取 Google 模型列表失败 (HTTP {resp.status_code}): {resp.text[:240]}", "models": []}
+            data = resp.json()
+            raw_models = data.get("models") or data.get("publisherModels") or []
+            out: List[Dict[str, Any]] = []
+            seen = set()
+            for item in raw_models:
+                raw_name = str(item.get("name") or item.get("id") or "")
+                mid = raw_name.split("/")[-1] if "/" in raw_name else raw_name
+                if not mid or mid in seen:
+                    continue
+                seen.add(mid)
+                out.append(infer_model_meta(variant, mid, display_name=item.get("displayName"), raw_api_meta=item))
+            out.sort(key=lambda m: (0 if m.get("recommended_media") else 1, m["id"]))
+            return {"ok": True, "models": out, "source": "live_api", "message": f"已实时拉取 {len(out)} 个模型"}
+
+        if vendor == "openai":
+            api_key = (credentials.get("api_key") or "").strip()
+            if not api_key:
+                return {"ok": False, "error": "请先填写 API Key", "models": []}
+            if not base_url:
+                return {"ok": False, "error": "请先填写 Base URL", "models": []}
+            url = f"{base_url}/models"
+            headers = {"Authorization": f"Bearer {api_key}"}
+            if credentials.get("organization"):
+                headers["OpenAI-Organization"] = credentials["organization"]
+            resp = requests.get(url, headers=headers, proxies=proxies, timeout=timeout)
+            if resp.status_code >= 400:
+                return {"ok": False, "error": f"拉取模型列表失败 (HTTP {resp.status_code}): {resp.text[:240]}", "models": []}
+            data = resp.json()
+            raw_models = data.get("data") or data.get("models") or (data if isinstance(data, list) else [])
+            out = []
+            seen = set()
+            for item in raw_models:
+                if isinstance(item, str):
+                    mid, dname, raw_meta = item.strip(), item.strip(), {}
+                else:
+                    mid = str(item.get("id") or item.get("name") or "").strip()
+                    dname = item.get("name") or item.get("display_name") or mid
+                    raw_meta = item
+                if not mid or mid in seen:
+                    continue
+                seen.add(mid)
+                out.append(infer_model_meta(variant, mid, display_name=dname, raw_api_meta=raw_meta))
+            out.sort(key=lambda m: (0 if m.get("recommended_media") else 1, m["id"]))
+            return {"ok": True, "models": out, "source": "live_api", "message": f"已实时拉取 {len(out)} 个模型"}
+
+        if vendor == "aliyun":
+            api_key = (credentials.get("api_key") or "").strip()
+            if not api_key:
+                return {"ok": False, "error": "请先填写阿里云百炼 API Key", "models": []}
+            headers = {"Authorization": f"Bearer {api_key}"}
+            compat_base = base_url
+            if "dashscope.aliyuncs.com" in compat_base or "dashscope-intl.aliyuncs.com" in compat_base:
+                host = compat_base.split("/api/")[0]
+                url = f"{host}/compatible-mode/v1/models"
+            else:
+                url = f"{compat_base}/models"
+            resp = requests.get(url, headers=headers, proxies=proxies, timeout=timeout)
+            if resp.status_code >= 400:
+                return {"ok": False, "error": f"拉取阿里云百炼模型列表失败 (HTTP {resp.status_code}): {resp.text[:240]}", "models": []}
+            data = resp.json()
+            raw_models = data.get("data") or data.get("models") or []
+            out = []
+            seen = set()
+            for item in raw_models:
+                mid = str(item.get("id") or item.get("name") or "").strip() if isinstance(item, dict) else str(item).strip()
+                if not mid or mid in seen:
+                    continue
+                seen.add(mid)
+                out.append(infer_model_meta(variant, mid, raw_api_meta=item if isinstance(item, dict) else None))
+            out.sort(key=lambda m: (0 if m.get("recommended_media") else 1, m["id"]))
+            return {"ok": True, "models": out, "source": "live_api", "message": f"已实时拉取 {len(out)} 个阿里云百炼模型"}
+
+        return {"ok": False, "error": f"不支持的服务商类型: {vendor}", "models": []}
     except Exception as exc:
-        latency_ms = int((time.time() - t0) * 1000)
-        return {
-            "ok": False,
-            "models": [],
-            "endpoint_url": url,
-            "latency_ms": latency_ms,
-            "message": f"连接上游接口拉取模型失败: {exc}",
-        }
-
-    raw_items: List[Dict[str, Any]] = []
-    if isinstance(payload, dict):
-        if isinstance(payload.get("data"), list):
-            raw_items = payload["data"]
-        elif isinstance(payload.get("models"), list):
-            raw_items = payload["models"]
-    elif isinstance(payload, list):
-        raw_items = payload
-
-    seen = set()
-    models: List[Dict[str, Any]] = []
-    for item in raw_items:
-        if not isinstance(item, dict):
-            continue
-        raw_id = str(item.get("id") or item.get("name") or "").strip()
-        if not raw_id:
-            continue
-        if raw_id.startswith("models/"):
-            raw_id = raw_id[len("models/"):]
-        if raw_id in seen:
-            continue
-        seen.add(raw_id)
-        disp = str(item.get("displayName") or item.get("display_name") or raw_id).strip()
-        models.append(infer_model_meta(variant, raw_id, disp))
-
-    # Sort recommended video/image models first, then alphabetically
-    models.sort(key=lambda m: (0 if m.get("recommended_media") else 1, m["id"]))
-
-    return {
-        "ok": True,
-        "models": models,
-        "total_fetched": len(models),
-        "endpoint_url": url,
-        "latency_ms": latency_ms,
-        "message": f"已实时获取 {len(models)} 个可用模型",
-    }
+        return {"ok": False, "error": f"请求服务商模型列表异常: {exc}", "models": []}
 
 
 def get_account_models_catalog(account: Dict[str, Any], variant: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Return persisted live-fetched models for an account, always normalized so required keys exist."""
-    saved = account.get("models_catalog") or []
-    if saved:
-        return [
-            normalize_model_meta(variant, m)
-            for m in saved
-            if isinstance(m, dict) and str(m.get("id") or "").strip()
-        ]
-    # Legacy accounts created before live-fetch: infer from enabled_models or variant defaults
-    enabled = account.get("enabled_models") or []
-    if enabled:
-        return [infer_model_meta(variant, mid) for mid in enabled]
-    return [normalize_model_meta(variant, m) for m in variant.get("models", [])]
+    """Return normalized live-discovered models catalog for an account (never blindly exposing unconfigured static models)."""
+    catalog = account.get("models_catalog") or []
+    by_id: Dict[str, Dict[str, Any]] = {}
+    for item in catalog:
+        if isinstance(item, dict) and item.get("id"):
+            norm = normalize_model_meta(variant, item)
+            by_id[norm["id"]] = norm
+    for mid in account.get("enabled_models") or []:
+        mid_s = str(mid).strip()
+        if mid_s and mid_s not in by_id:
+            by_id[mid_s] = infer_model_meta(variant, mid_s)
+    return list(by_id.values())
 
 
 def get_model_meta_for_account(account: Dict[str, Any], model_id: str) -> Optional[Dict[str, Any]]:
@@ -411,17 +343,27 @@ def get_model_meta_for_account(account: Dict[str, Any], model_id: str) -> Option
         return None
     for m in get_account_models_catalog(account, variant):
         if m["id"] == model_id:
-            return dict(m)
-    if model_id in (account.get("enabled_models") or []):
-        return infer_model_meta(variant, model_id)
-    return None
+            return m
+    return infer_model_meta(variant, model_id)
+
+
+def _capability_matches(model_caps: List[str], requested_capability: Optional[str]) -> bool:
+    if not requested_capability:
+        return True
+    req = requested_capability.strip().lower()
+    if req in model_capabilities.TEMPLATE_CAPABILITY_MAP:
+        needed_any = model_capabilities.TEMPLATE_CAPABILITY_MAP[req]
+        return any(c in model_caps for c in needed_any)
+    if req == "image2video":
+        req = "img2video"
+    return req in model_caps
 
 
 def filter_models_for_accounts(
     accounts: List[Dict[str, Any]],
     capability: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Return admin-configured models from DB filtered strictly by capability (no live API calls from frontend)."""
+    """Return only enabled, account-configured models matching the requested capability (supports template mapping)."""
     results: List[Dict[str, Any]] = []
     for acc in accounts:
         if not acc.get("is_enabled"):
@@ -429,14 +371,15 @@ def filter_models_for_accounts(
         variant = get_variant(acc["variant_id"])
         if not variant:
             continue
-        enabled_models = acc.get("enabled_models") or []
-        enabled_set = set(enabled_models) if enabled_models else None
-
-        for model in get_account_models_catalog(acc, variant):
-            if enabled_set is not None and model["id"] not in enabled_set:
+        enabled_set = set(acc.get("enabled_models") or [])
+        if not enabled_set:
+            continue
+        catalog = get_account_models_catalog(acc, variant)
+        for model in catalog:
+            if model["id"] not in enabled_set:
                 continue
             caps = model.get("capabilities", [])
-            if capability and capability not in caps:
+            if not _capability_matches(caps, capability):
                 continue
             results.append(
                 {
@@ -447,15 +390,23 @@ def filter_models_for_accounts(
                     "variant_id": variant["id"],
                     "variant_name": variant["name"],
                     "model_id": model["id"],
-                    "model_name": model.get("name") or model["id"],
-                    "media_type": model.get("media_type") or "image",
-                    "protocol": model.get("protocol"),
+                    "model_name": model["name"],
+                    "media_type": model["media_type"],
+                    "protocol": model["protocol"],
                     "capabilities": caps,
-                    "supports_mask_edit": bool(model.get("supports_mask_edit", False)),
-                    "detected_mask_edit": bool(model.get("detected_mask_edit", False)),
-                    "aspect_ratios": model.get("aspect_ratios", ["16:9", "9:16", "1:1"]),
-                    "durations": model.get("durations", [5]),
+                    "aspect_ratios": model.get("aspect_ratios", []),
+                    "durations": model.get("durations", []),
+                    "supports_negative_prompt": bool(model.get("supports_negative_prompt", False)),
+                    "mask_mode": model.get("mask_mode", "none"),
+                    "supports_canvas_edit": bool(model.get("supports_canvas_edit", False)),
+                    "supports_mask_edit": bool(model.get("supports_canvas_edit", False)),
+                    "detected_mask_edit": bool(model.get("detected_mask_edit", model.get("supports_canvas_edit", False))),
+                    "attachment_slots": model.get("attachment_slots", []),
+                    "max_attachments": int(model.get("max_attachments", 0)),
+                    "is_custom": bool(model.get("is_custom", False)),
                     "estimated_cost_usd": model.get("estimated_cost_usd", 0.0),
+                    "priority": acc.get("priority", 100),
                 }
             )
+    results.sort(key=lambda x: (x["priority"], x["provider"], x["model_id"]))
     return results

@@ -56,13 +56,15 @@ class GoogleProviderAdapter(BaseProviderAdapter):
         progress_cb: Optional[Callable[[int, str], None]] = None,
     ) -> GenerationResult:
         protocol = model_meta.get("protocol", "veo_predict")
-        if protocol == "veo_predict":
+        low_mid = (req.model_id or "").lower()
+        # Defensive routing: never route Gemini/Nano-Banana/Omni models to deprecated :predict
+        if req.mode in ("text2video", "img2video", "video_edit", "tvc") or "veo" in low_mid or protocol == "veo_predict":
             return self._run_veo(req, poll_interval, timeout_sec, progress_cb)
-        if protocol == "imagen_predict":
-            return self._run_imagen(req, progress_cb)
-        if protocol == "gemini_image":
+        if "gemini" in low_mid or "nano-banana" in low_mid or "banana" in low_mid or "omni" in low_mid or protocol == "gemini_image":
             return self._run_gemini_image(req, progress_cb)
-        raise ValueError(f"Unsupported Google model protocol: {protocol}")
+        if protocol == "imagen_predict" or "imagen" in low_mid:
+            return self._run_imagen(req, progress_cb)
+        return self._run_gemini_image(req, progress_cb)
 
     def _run_veo(
         self,
@@ -258,7 +260,7 @@ class GoogleProviderAdapter(BaseProviderAdapter):
                 "keeping all unmasked areas of the original image unchanged. Edit instruction: " + req.prompt
             )
         parts = [{"text": prompt_text}]
-        for img_path in req.reference_images[:4]:
+        for img_path in req.reference_images[:6]:
             b64, mime = read_file_as_base64(img_path)
             parts.append({"inlineData": {"mimeType": mime, "data": b64}})
         if req.mask_image_path:

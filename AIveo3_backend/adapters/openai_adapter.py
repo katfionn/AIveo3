@@ -66,11 +66,11 @@ class OpenAIProviderAdapter(BaseProviderAdapter):
         timeout_sec: int = 600,
         progress_cb: Optional[Callable[[int, str], None]] = None,
     ) -> GenerationResult:
-        protocol = model_meta.get("protocol", "openai_images")
-        if protocol == "openai_images":
-            return self._run_images(req, progress_cb)
-        if protocol == "openai_videos":
+        protocol = model_meta.get("protocol", "openai_image")
+        if req.mode in ("text2video", "img2video", "video_edit", "tvc") or protocol in ("openai_videos", "openai_video"):
             return self._run_videos(req, poll_interval, timeout_sec, progress_cb)
+        if protocol in ("openai_images", "openai_image", "openai_chat_image") or req.mode in ("text2image", "image_edit", "ecommerce"):
+            return self._run_images(req, progress_cb)
         raise ValueError(f"Unsupported OpenAI protocol: {protocol}")
 
     def _run_images(

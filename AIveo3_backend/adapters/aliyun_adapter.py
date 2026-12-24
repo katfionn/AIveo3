@@ -72,13 +72,14 @@ class AliyunBailianAdapter(BaseProviderAdapter):
         progress_cb: Optional[Callable[[int, str], None]] = None,
     ) -> GenerationResult:
         protocol = model_meta.get("protocol", "dashscope_video")
-        if protocol == "openai_images":
+        if protocol in ("openai_images", "openai_image", "openai_chat_image"):
             return OpenAIProviderAdapter(self.variant, self.credentials).generate(
                 req, model_meta, poll_interval, timeout_sec, progress_cb
             )
-        if protocol == "dashscope_video":
+        # Mode-first safety guard: video modes (e.g. happywan text2video) MUST route to _run_video
+        if req.mode in ("text2video", "img2video", "video_edit", "tvc") or protocol == "dashscope_video" or model_meta.get("media_type") == "video":
             return self._run_video(req, poll_interval, timeout_sec, progress_cb)
-        if protocol in ("dashscope_image", "dashscope_image_edit"):
+        if protocol in ("dashscope_image", "dashscope_image_edit") or req.mode in ("text2image", "image_edit", "ecommerce"):
             return self._run_image(req, protocol, poll_interval, timeout_sec, progress_cb)
         raise ValueError(f"Unsupported Aliyun Bailian protocol: {protocol}")
 
