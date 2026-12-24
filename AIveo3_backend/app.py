@@ -252,8 +252,15 @@ def create_app() -> Flask:
     def list_available_models():
         capability = (request.args.get("capability") or "").strip() or None
         accounts = db.list_provider_accounts(include_secrets=False)
+        if capability == "text_chat":
+            picked = provider_registry.select_priority_text_model(accounts)
+            return jsonify({
+                "capability": capability,
+                "models": [picked] if picked else [],
+                "auto_routed": True,
+            })
         models = provider_registry.filter_models_for_accounts(accounts, capability=capability)
-        return jsonify({"capability": capability, "models": models})
+        return jsonify({"capability": capability, "models": models, "auto_routed": False})
 
     # ------------------------------------------------------------------
     # Media Upload, Programmatic Thumbnails & WebDAV Transparent Fetch
@@ -432,7 +439,16 @@ def create_app() -> Flask:
         model_id = (body.get("model_id") or "").strip()
         session_id = (body.get("session_id") or "").strip()
 
-        if not account_id or not model_id:
+        if mode == "text_chat":
+            # Text models are strictly routed by backend channel priority (not manually selectable)
+            picked_text = provider_registry.select_priority_text_model(
+                db.list_provider_accounts(include_secrets=False)
+            )
+            if not picked_text:
+                return jsonify({"error": "后台尚未配置并启用可用的文本对话模型，请前往「模型管理」启用文本模型"}), 400
+            account_id = picked_text["account_id"]
+            model_id = picked_text["model_id"]
+        elif not account_id or not model_id:
             return jsonify({"error": "请先选择可用的服务商与模型"}), 400
 
         if not session_id:
@@ -484,50 +500,82 @@ def create_app() -> Flask:
                     if structured.get(key):
                         input_media_entries.append({"id": structured[key], "label": lbl})
                 ref_media_ids = [e["id"] for e in input_media_entries]
+            elif mode == "text_chat":
+                if not prompt:
+                    return jsonify({"error": "请输入对话内容"}), 400
+                dedup_refs = []
+                for mid in ref_media_ids:
+                    if mid and mid not in dedup_refs:
+                        dedup_refs.append(mid)
+                ref_media_ids = dedup_refs
+                for mid in ref_media_ids:
+                    input_media_entries.append({"id": mid, "label": "参考图"})
             elif mode == "video_edit":
                 if not source_media_id:
                     return jsonify({"error": "视频编辑模式必须先选择要编辑的源视频"}), 400
                 if not prompt:
-                    return jsonify({"error": "请输入视频编辑指令"}), 400
+                    display_prompt = "（自动识别视频修改意图）"
                 input_media_entries.append({"id": source_media_id, "label": "源视频"})
                 if last_frame_media_id:
                     input_media_entries.append({"id": last_frame_media_id, "label": "目标尾帧"})
+                dedup_refs = []
+                for mid in ref_media_ids:
+                    if mid and mid != source_media_id and mid not in dedup_refs:
+                        dedup_refs.append(mid)
+                        input_media_entries.append({"id": mid, "label": "参考素材"})
+                ref_media_ids = dedup_refs
             elif mode == "image_edit":
+                dedup_refs = []
+                for mid in ref_media_ids:
+                    if mid and mid not in dedup_refs:
+                        dedup_refs.append(mid)
+                ref_media_ids = dedup_refs
+                if not source_media_id and ref_media_ids:
+                    source_media_id = ref_media_ids[0]
+                    ref_media_ids = ref_media_ids[1:]
                 if not source_media_id and not ref_media_ids:
                     return jsonify({"error": "图片编辑模式必须先选择要编辑的源图片"}), 400
                 if not prompt:
-                    return jsonify({"error": "请输入图片编辑指令"}), 400
+                    display_prompt = "（自动识别图片修改意图）"
                 if source_media_id:
                     input_media_entries.append({"id": source_media_id, "label": "待修原图"})
                 if mask_media_id:
                     input_media_entries.append({"id": mask_media_id, "label": "画笔蒙版"})
                 for mid in ref_media_ids:
-                    if mid:
+                    if mid and mid != source_media_id:
                         input_media_entries.append({"id": mid, "label": "融合参考图"})
             else:
                 if not prompt:
                     return jsonify({"error": "请输入创作提示词"}), 400
+                dedup_refs = []
+                for mid in ref_media_ids:
+                    if mid and mid not in dedup_refs:
+                        dedup_refs.append(mid)
+                ref_media_ids = dedup_refs
                 for idx, mid in enumerate(ref_media_ids):
-                    if mid:
-                        lbl = "首帧参考图" if (mode == "img2video" and idx == 0) else "参考素材"
-                        input_media_entries.append({"id": mid, "label": lbl})
+                    lbl = "首帧参考图" if (mode == "img2video" and idx == 0) else "参考素材"
+                    input_media_entries.append({"id": mid, "label": lbl})
 
             # Merge @-mentioned media assets into references and inject explicit mapping context
             mentioned_media = list(body.get("mentioned_media") or [])
             if mentioned_media:
                 mention_notes = []
                 for idx_m, mm in enumerate(mentioned_media, start=1):
-                    mid = str(mm.get("id") or "").strip()
-                    tag = str(mm.get("tag") or f"@素材{idx_m}").strip()
-                    fname = str(mm.get("name") or "").strip()
+                    if not isinstance(mm, dict):
+                        continue
+                    mid = str(mm.get("media_id") or mm.get("id") or "").strip()
+                    tag = str(mm.get("ref_tag") or mm.get("tag") or f"@素材{idx_m}").strip()
+                    fname = str(mm.get("name") or mm.get("filename") or "").strip()
                     if mid:
-                        if mid not in ref_media_ids:
+                        if mid != source_media_id and mid not in ref_media_ids:
                             ref_media_ids.append(mid)
                         if not any(e.get("id") == mid for e in input_media_entries):
                             input_media_entries.append({"id": mid, "label": tag})
-                        mention_notes.append(f"{tag} -> Reference Asset #{len(ref_media_ids)} ({fname or mid[:8]})")
+                        ref_num = (ref_media_ids.index(mid) + 1) if mid in ref_media_ids else 1
+                        mention_notes.append(f"{tag} -> Reference Asset #{ref_num} ({fname or mid[:8]})")
                 if mention_notes:
-                    prompt = f"{prompt}\n[Referenced Assets Mapping: {'; '.join(mention_notes)}]"
+                    prefix = f"{prompt}\n" if prompt else ""
+                    prompt = f"{prefix}[Referenced Assets Mapping: {'; '.join(mention_notes)}]"
 
             # For template modes (tvc / ecommerce), inject explicit index-to-role mapping for models lacking native named slots
             if mode in ("tvc", "ecommerce") and input_media_entries:
@@ -536,11 +584,12 @@ def create_app() -> Flask:
 
             # Dual-mode canvas inpaint: when using composite_inpaint (highlighted region merged onto source image)
             if mode == "image_edit" and body.get("composite_inpaint") and not mask_media_id:
+                eff_edit = prompt or "Modify the highlighted region naturally and seamlessly."
                 prompt = (
                     "The attached image contains a semi-transparent blue/violet brush highlight marking the exact target region to modify. "
                     "Edit ONLY the highlighted region according to the instruction below, seamlessly blend lighting and edges, "
                     "remove the highlight overlay completely in the output, and keep all unhighlighted areas identical to the original image. "
-                    f"Edit instruction: {prompt}"
+                    f"Edit instruction: {eff_edit}"
                 )
 
             # Preserve aspect_ratio & duration in structured metadata for waterfall display
@@ -604,10 +653,35 @@ def create_app() -> Flask:
         return jsonify(res), 200
 
 
+    @app.route("/api/admin/providers/test-connection", methods=["POST"])
+    @auth.admin_required
+    def admin_test_provider_draft():
+        body = request.get_json(silent=True) or {}
+        variant_id = (body.get("variant_id") or "").strip()
+        variant = provider_registry.get_variant(variant_id)
+        if not variant:
+            return jsonify({"ok": False, "message": f"无效的服务商变体: {variant_id}"}), 400
+        creds = dict(body.get("credentials") or {})
+        extra_config = body.get("extra_config") or {}
+        if isinstance(extra_config, dict) and extra_config.get("base_url_override"):
+            creds["custom_base_url"] = str(extra_config["base_url_override"]).strip()
+        adapter = create_adapter(variant, creds)
+        try:
+            res = adapter.test_connection()
+            return jsonify(res)
+        except Exception as exc:
+            return jsonify({"ok": False, "message": str(exc)}), 200
+
     @app.route("/api/admin/accounts", methods=["GET"])
     @auth.admin_required
     def admin_list_accounts():
-        return jsonify({"accounts": db.list_provider_accounts(include_secrets=False)})
+        accounts = db.list_provider_accounts(include_secrets=False)
+        for acc in accounts:
+            variant = provider_registry.get_variant(acc["variant_id"])
+            if variant:
+                acc["models_catalog"] = provider_registry.get_account_models_catalog(acc, variant)
+        active_text = provider_registry.select_priority_text_model(accounts)
+        return jsonify({"accounts": accounts, "active_text_model": active_text})
 
     @app.route("/api/admin/accounts", methods=["POST"])
     @auth.admin_required
@@ -618,6 +692,7 @@ def create_app() -> Flask:
         credentials = body.get("credentials") or {}
         enabled_models = body.get("enabled_models") or []
         models_catalog = body.get("models_catalog") or []
+        extra_config = dict(body.get("extra_config") or {}) if isinstance(body.get("extra_config"), dict) else {}
         is_enabled = bool(body.get("is_enabled", True))
         priority = int(body.get("priority", 100))
 
@@ -626,6 +701,14 @@ def create_app() -> Flask:
             return jsonify({"error": f"无效的服务商变体: {variant_id}"}), 400
         if not name:
             name = variant["name"]
+
+        credentials = dict(credentials)
+        if "base_url_override" in extra_config:
+            override_url = str(extra_config.get("base_url_override") or "").strip()
+            if override_url:
+                credentials["custom_base_url"] = override_url
+            else:
+                credentials.pop("custom_base_url", None)
 
         for field in variant.get("config_fields", []):
             if field.get("required") and not str(credentials.get(field["key"], "")).strip():
@@ -656,8 +739,8 @@ def create_app() -> Flask:
                 """
                 INSERT INTO provider_accounts (
                     id, name, provider, variant_id, credentials_json, enabled_models_json,
-                    models_catalog_json, is_enabled, priority, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    models_catalog_json, extra_config_json, is_enabled, priority, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     acc_id,
@@ -667,13 +750,14 @@ def create_app() -> Flask:
                     json.dumps(credentials, ensure_ascii=False),
                     json.dumps(enabled_models, ensure_ascii=False),
                     json.dumps(normalized_catalog, ensure_ascii=False),
+                    json.dumps(extra_config, ensure_ascii=False),
                     1 if is_enabled else 0,
                     priority,
                     now,
                     now,
                 ),
             )
-        return jsonify({"id": acc_id, "ok": True}), 201
+        return jsonify({"id": acc_id, "ok": True, "account": db.get_provider_account(acc_id, include_secrets=False)}), 201
 
     @app.route("/api/admin/accounts/<account_id>", methods=["GET"])
     @auth.admin_required
@@ -826,6 +910,71 @@ def create_app() -> Flask:
             )
         res["enabled_models"] = new_enabled
         return jsonify(res), 200
+
+    @app.route("/api/admin/accounts/<account_id>/models/<path:model_id>", methods=["PUT"])
+    @auth.admin_required
+    def admin_update_single_model(account_id: str, model_id: str):
+        acc = db.get_provider_account(account_id, include_secrets=False)
+        if not acc:
+            return jsonify({"error": "服务商账号不存在"}), 404
+        variant = provider_registry.get_variant(acc["variant_id"])
+        if not variant:
+            return jsonify({"error": "服务商变体配置不存在"}), 400
+        body = request.get_json(silent=True) or {}
+        mid = model_id.strip()
+        catalog = provider_registry.get_account_models_catalog(acc, variant)
+        enabled_list = list(acc.get("enabled_models") or [])
+
+        if "enabled" in body:
+            want_enabled = bool(body.get("enabled"))
+            if want_enabled and mid not in enabled_list:
+                enabled_list.append(mid)
+            elif not want_enabled and mid in enabled_list:
+                enabled_list = [x for x in enabled_list if x != mid]
+
+        target_idx = next((i for i, m in enumerate(catalog) if m.get("id") == mid), None)
+        base_meta = dict(catalog[target_idx]) if target_idx is not None else provider_registry.infer_model_meta(variant, mid)
+
+        editable_fields = (
+            "name",
+            "media_type",
+            "capabilities",
+            "aspect_ratios",
+            "durations",
+            "supports_canvas_edit",
+            "supports_negative_prompt",
+            "estimated_cost_usd",
+            "api_protocol",
+        )
+        has_meta_edit = any(k in body for k in editable_fields)
+        if has_meta_edit:
+            for k in editable_fields:
+                if k in body and body[k] is not None:
+                    base_meta[k] = body[k]
+            base_meta["custom_override"] = True
+            updated_meta = provider_registry.normalize_model_meta(variant, base_meta)
+            if target_idx is not None:
+                catalog[target_idx] = updated_meta
+            else:
+                catalog.append(updated_meta)
+        elif target_idx is None:
+            catalog.append(base_meta)
+
+        now = db.utc_now_iso()
+        with db.db_session() as conn:
+            conn.execute(
+                "UPDATE provider_accounts SET enabled_models_json = ?, models_catalog_json = ?, updated_at = ? WHERE id = ?",
+                (
+                    json.dumps(enabled_list, ensure_ascii=False),
+                    json.dumps(catalog, ensure_ascii=False),
+                    now,
+                    account_id,
+                ),
+            )
+        refreshed = db.get_provider_account(account_id, include_secrets=False)
+        if refreshed:
+            refreshed["models_catalog"] = provider_registry.get_account_models_catalog(refreshed, variant)
+        return jsonify({"ok": True, "account": refreshed, "model": next((m for m in catalog if m.get("id") == mid), base_meta)})
 
 
     # ------------------------------------------------------------------

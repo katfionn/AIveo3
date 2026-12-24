@@ -321,7 +321,7 @@ def test_end_to_end_generation_portfolio_and_env_context_summarization(client, m
                 if st["status"] in ("succeeded", "failed"):
                     break
                 time.sleep(0.05)
-            assert st["status"] == "succeeded"
+            assert st["status"] == "succeeded", f"Task failed: {st.get('error_message')}"
             assert st["media"]["thumb_url"] is not None
 
     # UI session response must NOT expose context_summary fields, and list includes first_prompt
@@ -581,7 +581,7 @@ def test_v23_waterfall_display_prompt_separation_and_input_media(client):
             if st["status"] in ("succeeded", "failed"):
                 break
             time.sleep(0.05)
-        assert st["status"] == "succeeded"
+        assert st["status"] == "succeeded", f"Task failed: {st.get('error_message')}"
 
     detail = client.get(f"/api/sessions/{sess_id}", headers=admin_hdr).get_json()
     msgs = detail["messages"]
@@ -952,3 +952,293 @@ def test_v260_hls_512k_fmp4_transcoding_and_streaming(client, tmp_path):
     seg_resp = client.get(f"/api/media/{mid}/hls/{seg_lines[0]}", headers=admin_hdr)
     assert seg_resp.status_code == 200
     assert len(seg_resp.data) > 100
+
+
+def test_v266_model_capabilities_audit_and_custom_override(client):
+    import model_capabilities
+    import provider_registry
+
+    # 1. Verify fixed video & video_edit models across vendors
+    wan_v2v = model_capabilities.resolve_model_capabilities({"vendor": "aliyun"}, "wan2.7-v2v")
+    assert wan_v2v["media_type"] == "video"
+    assert "video_edit" in wan_v2v["capabilities"]
+
+    wan_vace = model_capabilities.resolve_model_capabilities({"vendor": "aliyun"}, "wanx2.1-vace-plus")
+    assert wan_vace["media_type"] == "video"
+    assert "video_edit" in wan_vace["capabilities"]
+
+    veo3 = model_capabilities.resolve_model_capabilities({"vendor": "google"}, "veo-3.0-generate-preview")
+    assert veo3["media_type"] == "video"
+    assert {"text2video", "img2video", "video_edit"}.issubset(set(veo3["capabilities"]))
+
+    mm_dir = model_capabilities.resolve_model_capabilities({"vendor": "minimax"}, "T2V-01-Director")
+    assert mm_dir["media_type"] == "video"
+    assert "text2video" in mm_dir["capabilities"]
+
+    kling_img = model_capabilities.resolve_model_capabilities({"vendor": "kuaishou"}, "kling-v2")
+    assert kling_img["media_type"] == "image"
+
+    photon = model_capabilities.resolve_model_capabilities({"vendor": "luma"}, "photon-1")
+    assert photon["media_type"] == "image"
+    assert "text2image" in photon["capabilities"]
+
+    # 2. Verify LLM models receive text_chat capability
+    gpt4o = model_capabilities.resolve_model_capabilities({"vendor": "openai"}, "gpt-4o")
+    assert gpt4o["media_type"] == "text"
+    assert gpt4o["capabilities"] == ["text_chat"]
+
+    gemini = model_capabilities.resolve_model_capabilities({"vendor": "google"}, "gemini-2.5-flash")
+    assert gemini["media_type"] == "text"
+    assert gemini["capabilities"] == ["text_chat"]
+
+    # 3. Verify custom_override preserves admin edits
+    variant = provider_registry.get_variant("openai_official")
+    edited = provider_registry.normalize_model_meta(
+        variant,
+        {
+            "id": "sora-2",
+            "name": "Sora 2 Custom",
+            "media_type": "video",
+            "capabilities": ["text2video", "video_edit"],
+            "aspect_ratios": ["16:9", "9:16"],
+            "durations": [5, 10],
+            "custom_override": True,
+        },
+    )
+    assert edited["capabilities"] == ["text2video", "video_edit"]
+    assert edited["custom_override"] is True
+
+
+def test_v266_priority_text_chat_routing_and_context_isolation(client):
+    from adapters.base import GenerationResult
+    from services import context_router, session_service
+
+    admin_hdr = _login(client)
+
+    # Create two channels with different priorities (priority 10 vs 50)
+    low_acc = client.post(
+        "/api/admin/accounts",
+        headers=admin_hdr,
+        json={
+            "name": "Low Priority Text",
+            "variant_id": "openai_official",
+            "priority": 50,
+            "credentials": {"api_key": "sk-low"},
+            "enabled_models": ["gpt-4o-mini"],
+        },
+    ).get_json()["id"]
+
+    high_acc = client.post(
+        "/api/admin/accounts",
+        headers=admin_hdr,
+        json={
+            "name": "High Priority Text",
+            "variant_id": "openai_official",
+            "priority": 10,
+            "credentials": {"api_key": "sk-high"},
+            "enabled_models": ["gpt-4o", "gpt-image-1.5"],
+        },
+    ).get_json()["id"]
+
+    # /api/models?capability=text_chat must return ONLY the single highest-priority text model
+    m_res = client.get("/api/models?capability=text_chat", headers=admin_hdr).get_json()
+    assert m_res["auto_routed"] is True
+    assert len(m_res["models"]) == 1
+    assert m_res["models"][0]["account_id"] == high_acc
+    assert m_res["models"][0]["model_id"] == "gpt-4o"
+
+    # Submitting text_chat even with low_acc passed by client MUST still route to high_acc
+    sess_id = client.post("/api/sessions", headers=admin_hdr, json={"title": "Text Chat Test"}).get_json()["session"]["id"]
+
+    captured_reqs = []
+
+    def fake_generate(self, req, *args, **kwargs):
+        captured_reqs.append(req)
+        if req.mode == "text_chat":
+            return GenerationResult(
+                text_content="这是高优先级文本模型的回复",
+                content_bytes=b"",
+                mime_type="text/plain",
+                media_type="text",
+                endpoint_url="https://api.openai.com/v1/chat/completions",
+                prompt_tokens=20,
+                completion_tokens=15,
+                total_tokens=35,
+            )
+        return GenerationResult(
+            content_bytes=_make_png_bytes(128, 128),
+            mime_type="image/png",
+            media_type="image",
+            endpoint_url="https://api.openai.com/v1/images/generations",
+            prompt_tokens=10,
+            completion_tokens=5,
+            total_tokens=15,
+        )
+
+    with patch("adapters.openai_adapter.OpenAIProviderAdapter.generate", new=fake_generate):
+        gen = client.post(
+            "/api/generate",
+            headers=admin_hdr,
+            json={
+                "mode": "text_chat",
+                "account_id": low_acc,
+                "model_id": "gpt-4o-mini",
+                "session_id": sess_id,
+                "prompt": "帮我构思一个科幻短片开场",
+            },
+        )
+        assert gen.status_code == 202
+        task_info = gen.get_json()["task"]
+        assert task_info["account_id"] == high_acc
+        assert task_info["model_id"] == "gpt-4o"
+
+        for _ in range(40):
+            st = client.get(f"/api/tasks/{task_info['id']}", headers=admin_hdr).get_json()["task"]
+            if st["status"] in ("succeeded", "failed"):
+                break
+            time.sleep(0.05)
+        assert st["status"] == "succeeded", f"Task failed: {st.get('error_message')}"
+
+    # Verify assistant_text persisted in session_messages
+    msgs = client.get(f"/api/sessions/{sess_id}", headers=admin_hdr).get_json()["messages"]
+    assert len(msgs) == 1
+    assert msgs[0]["assistant_text"] == "这是高优先级文本模型的回复"
+
+    # Verify empty-prompt image_edit is allowed and context_router prepends EMPTY_IMAGE_EDIT_PREFACE
+    up = client.post(
+        "/api/media/upload",
+        headers=admin_hdr,
+        data={"file": (io.BytesIO(_make_png_bytes(64, 64)), "src.png")},
+        content_type="multipart/form-data",
+    ).get_json()["media"]
+
+    router_prompts = []
+
+    def fake_router_generate(self, req, *args, **kwargs):
+        if req.mode == "text_chat":
+            router_prompts.append(req.prompt)
+            return GenerationResult(
+                text_content="Enhance lighting and polish details of the image",
+                content_bytes=b"",
+                mime_type="text/plain",
+                media_type="text",
+                endpoint_url="https://api.openai.com/v1/chat/completions",
+            )
+        return GenerationResult(
+            content_bytes=_make_png_bytes(128, 128),
+            mime_type="image/png",
+            media_type="image",
+            endpoint_url="https://api.openai.com/v1/images/edits",
+        )
+
+    with patch("adapters.openai_adapter.OpenAIProviderAdapter.generate", new=fake_router_generate):
+        edit_gen = client.post(
+            "/api/generate",
+            headers=admin_hdr,
+            json={
+                "mode": "image_edit",
+                "account_id": high_acc,
+                "model_id": "gpt-image-1.5",
+                "session_id": sess_id,
+                "source_media_id": up["id"],
+                "prompt": "",
+            },
+        )
+        assert edit_gen.status_code == 202
+        tid2 = edit_gen.get_json()["task"]["id"]
+        for _ in range(40):
+            st2 = client.get(f"/api/tasks/{tid2}", headers=admin_hdr).get_json()["task"]
+            if st2["status"] in ("succeeded", "failed"):
+                break
+            time.sleep(0.05)
+        assert st2["status"] == "succeeded", f"Task2 failed: {st2.get('error_message')}"
+
+    assert len(router_prompts) >= 1
+    assert context_router.EMPTY_IMAGE_EDIT_PREFACE in router_prompts[-1]
+
+
+def test_v266_multi_ref_images_and_mentioned_media_keys_and_admin_single_model_api(client):
+    from adapters.base import GenerationResult
+
+    admin_hdr = _login(client)
+    acc_id = client.post(
+        "/api/admin/accounts",
+        headers=admin_hdr,
+        json={
+            "name": "MultiRef Channel",
+            "variant_id": "openai_official",
+            "priority": 20,
+            "credentials": {"api_key": "sk-mref"},
+            "extra_config": {"notes": "test channel", "timeout_sec": 90},
+            "enabled_models": ["gpt-image-1.5"],
+        },
+    ).get_json()["id"]
+
+    # Admin single-model parameter update & toggle API
+    upd = client.put(
+        f"/api/admin/accounts/{acc_id}/models/gpt-image-1.5",
+        headers=admin_hdr,
+        json={
+            "name": "GPT Image 1.5 Pro",
+            "capabilities": ["text2image", "image_edit"],
+            "aspect_ratios": ["1:1", "16:9"],
+            "estimated_cost_usd": 0.08,
+            "enabled": True,
+        },
+    )
+    assert upd.status_code == 200
+    assert upd.get_json()["model"]["custom_override"] is True
+    assert upd.get_json()["model"]["name"] == "GPT Image 1.5 Pro"
+
+    # Admin list accounts includes normalized models_catalog and active_text_model key
+    acc_list = client.get("/api/admin/accounts", headers=admin_hdr).get_json()
+    assert "active_text_model" in acc_list
+    found = next(a for a in acc_list["accounts"] if a["id"] == acc_id)
+    assert any(m["id"] == "gpt-image-1.5" and m["name"] == "GPT Image 1.5 Pro" for m in found["models_catalog"])
+
+    # Upload 3 images: 2 as reference_media_ids + 1 as @-mentioned (using media_id/ref_tag keys)
+    m1 = client.post("/api/media/upload", headers=admin_hdr, data={"file": (io.BytesIO(_make_png_bytes(40, 40)), "ref1.png")}, content_type="multipart/form-data").get_json()["media"]
+    m2 = client.post("/api/media/upload", headers=admin_hdr, data={"file": (io.BytesIO(_make_png_bytes(40, 40)), "ref2.png")}, content_type="multipart/form-data").get_json()["media"]
+    m3 = client.post("/api/media/upload", headers=admin_hdr, data={"file": (io.BytesIO(_make_png_bytes(40, 40)), "at3.png")}, content_type="multipart/form-data").get_json()["media"]
+
+    seen_refs = []
+
+    def fake_gen(self, req, *args, **kwargs):
+        seen_refs.append((len(req.reference_images), req.prompt))
+        return GenerationResult(
+            content_bytes=_make_png_bytes(64, 64),
+            mime_type="image/png",
+            media_type="image",
+            endpoint_url="https://api.openai.com/v1/images/generations",
+        )
+
+    with patch("adapters.openai_adapter.OpenAIProviderAdapter.generate", new=fake_gen):
+        res = client.post(
+            "/api/generate",
+            headers=admin_hdr,
+            json={
+                "mode": "text2image",
+                "account_id": acc_id,
+                "model_id": "gpt-image-1.5",
+                "prompt": "@图1 融合多张参考图生成海报",
+                "reference_media_ids": [m1["id"], m2["id"]],
+                "mentioned_media": [{"media_id": m3["id"], "ref_tag": "@图1", "name": "at3.png", "index": 1}],
+            },
+        )
+        assert res.status_code == 202
+        tid = res.get_json()["task"]["id"]
+        sess_id = res.get_json()["session_id"]
+        for _ in range(40):
+            st = client.get(f"/api/tasks/{tid}", headers=admin_hdr).get_json()["task"]
+            if st["status"] in ("succeeded", "failed"):
+                break
+            time.sleep(0.05)
+        assert st["status"] == "succeeded", f"Task failed: {st.get('error_message')}"
+
+    # All 3 reference images must be passed to the adapter and @图1 mapping injected
+    assert seen_refs and seen_refs[0][0] == 3
+    assert "@图1 -> Reference Asset #" in seen_refs[0][1]
+
+    # Session message input_media should also contain all 3 attachments
+    msgs = client.get(f"/api/sessions/{sess_id}", headers=admin_hdr).get_json()["messages"]
+    assert len(msgs[0]["input_media"]) == 3
