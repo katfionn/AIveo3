@@ -193,88 +193,284 @@
   object-fit: contain;
 }
 
-/* 5. HLS.js Obsidian Video Player & Smooth Transition */
+/* 5. Obsidian Video Player — Tight Overlay Layout, Clean Loader & Glass Controls */
 .obsidian-player {
   position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: block;
+  line-height: 0;
   background: #040711;
   border-radius: 14px;
   overflow: hidden;
-  min-width: min(320px, 84vw);
   max-width: min(86vw, 980px);
   max-height: 72vh;
+  user-select: none;
 }
-.obsidian-player-video,
-.obsidian-player-canvas {
+.obsidian-player.is-loading {
+  min-width: min(520px, 84vw);
+  min-height: 292px;
+}
+.obsidian-player.is-ready {
+  min-width: 0;
+  min-height: 0;
+}
+.obsidian-player:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  max-width: 100vw;
+  max-height: 100vh;
+  border-radius: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.obsidian-player:fullscreen .op-video,
+.obsidian-player:fullscreen .op-sw-canvas {
+  max-width: 100vw;
+  max-height: 100vh;
+  width: 100%;
+  height: 100%;
+}
+
+.obsidian-player .op-video,
+.obsidian-player .op-sw-canvas {
   display: block;
   width: auto;
   height: auto;
   max-width: min(86vw, 980px);
   max-height: 72vh;
+  object-fit: contain;
+  background: #040711;
+  cursor: pointer;
   opacity: 0;
   transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
-.obsidian-player.is-ready .obsidian-player-video,
-.obsidian-player.is-ready .obsidian-player-canvas {
+.obsidian-player.is-ready .op-video,
+.obsidian-player.is-ready .op-sw-canvas {
   opacity: 1;
 }
-.obsidian-player-poster {
+.obsidian-player.is-sw-decode .op-video {
+  position: absolute;
+  inset: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0 !important;
+  pointer-events: none;
+}
+
+.obsidian-player .op-poster {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: contain;
-  filter: blur(2px) brightness(0.84);
-  transition: opacity 0.32s ease;
+  background: #040711;
+  filter: brightness(0.82);
+  transition: opacity 0.3s ease, visibility 0.3s ease;
   pointer-events: none;
   z-index: 2;
 }
-.obsidian-player.is-ready .obsidian-player-poster {
+.obsidian-player.is-ready .op-poster {
   opacity: 0;
+  visibility: hidden;
 }
-.obsidian-player-loader {
+
+.obsidian-player .op-loading-overlay {
   position: absolute;
   inset: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  background: rgba(5, 9, 20, 0.38);
-  z-index: 3;
-  transition: opacity 0.26s ease;
+  gap: 14px;
+  background: rgba(5, 9, 20, 0.34);
+  z-index: 4;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.22s ease, visibility 0.22s ease;
   pointer-events: none;
 }
-.obsidian-player.is-ready .obsidian-player-loader {
-  opacity: 0;
+.obsidian-player.is-loading .op-loading-overlay,
+.obsidian-player.is-buffering .op-loading-overlay {
+  opacity: 1;
+  visibility: visible;
 }
-.obsidian-spinner {
+
+.obsidian-player .op-spinner {
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  border: 2.5px solid rgba(255, 255, 255, 0.16);
+  border: 2.5px solid rgba(255, 255, 255, 0.18);
   border-top-color: #60a5fa;
   animation: og-spin 0.78s linear infinite;
 }
 @keyframes og-spin {
   to { transform: rotate(360deg); }
 }
-.obsidian-player-badge {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  z-index: 4;
-  padding: 3px 9px;
+
+.obsidian-player .op-loading-bar {
+  width: 112px;
+  height: 3px;
   border-radius: 999px;
-  font-size: 11px;
-  font-family: var(--font-mono, monospace);
-  background: rgba(6, 10, 22, 0.64);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  color: #cbd5e1;
-  backdrop-filter: blur(8px);
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+.obsidian-player .op-loading-bar > span {
+  display: block;
+  width: 44%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(96, 165, 250, 0.2), #60a5fa, rgba(147, 197, 253, 0.95));
+  animation: op-indeterminate 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+@keyframes op-indeterminate {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(260%); }
+}
+
+.obsidian-player .op-center-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) scale(0.92);
+  z-index: 5;
+  width: 56px;
+  height: 56px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: rgba(8, 12, 24, 0.62);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #f8fafc;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
   pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease, background 0.18s ease, border-color 0.18s ease;
+}
+.obsidian-player .op-center-play .ui-ico {
+  width: 24px;
+  height: 24px;
+  margin-left: 2px;
+}
+.obsidian-player.is-ready.is-paused:not(.is-buffering) .op-center-play {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, -50%) scale(1);
+}
+.obsidian-player .op-center-play:hover {
+  background: rgba(37, 99, 235, 0.78);
+  border-color: rgba(147, 197, 253, 0.65);
+  transform: translate(-50%, -50%) scale(1.06);
+}
+
+.obsidian-player .op-controls {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 28px 14px 12px;
+  line-height: 1;
+  background: linear-gradient(180deg, rgba(4, 7, 17, 0) 0%, rgba(4, 7, 17, 0.86) 100%);
+  opacity: 1;
+  transition: opacity 0.22s ease;
+}
+.obsidian-player.is-ready:not(.is-paused):not(:hover):not(:focus-within) .op-controls {
+  opacity: 0.18;
+}
+.obsidian-player .op-controls:hover {
+  opacity: 1;
+}
+
+.obsidian-player .op-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 23, 42, 0.58);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #f8fafc;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.14s ease;
+}
+.obsidian-player .op-btn:hover {
+  background: rgba(59, 130, 246, 0.45);
+  border-color: rgba(147, 197, 253, 0.55);
+}
+.obsidian-player .op-btn:active {
+  transform: scale(0.93);
+}
+.obsidian-player .op-btn .ui-ico {
+  width: 16px;
+  height: 16px;
+}
+
+.obsidian-player .op-time {
+  font-size: 11.5px;
+  color: #e2e8f0;
+  white-space: nowrap;
+  flex-shrink: 0;
+  letter-spacing: 0.01em;
+}
+
+.obsidian-player .op-seek-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 80px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+}
+.obsidian-player .op-seek-track {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  overflow: hidden;
+  transition: height 0.14s ease;
+}
+.obsidian-player .op-seek-wrap:hover .op-seek-track {
+  height: 6px;
+}
+.obsidian-player .op-seek-buf {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0%;
+  background: rgba(255, 255, 255, 0.34);
+  border-radius: 999px;
+}
+.obsidian-player .op-seek-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0%;
+  background: linear-gradient(90deg, #3b82f6, #60a5fa);
+  border-radius: 999px;
+}
+.obsidian-player .op-seek-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
 }
 
 /* 6. 2x3 Scrollable Model Card Popover */
@@ -639,4 +835,14 @@
   .og-pagination {
     justify-content: center;
   }
+}
+
+/* Widen glass-select dropdown so long provider variant names are not truncated */
+.glass-select-menu {
+  max-width: min(560px, 92vw);
+}
+
+/* Hide redundant HD play button on video cards (clicking video frame opens lightbox directly) */
+.asset-actions .view-btn {
+  display: none !important;
 }

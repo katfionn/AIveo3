@@ -185,16 +185,19 @@
     const isSoftware = decodeMode === "software";
 
     container.innerHTML = `
-      <div class="obsidian-player ${isSoftware ? "is-sw-decode" : "is-hw-decode"} is-loading">
+      <div class="obsidian-player ${isSoftware ? "is-sw-decode" : "is-hw-decode"} is-loading is-paused">
         ${posterUrl ? `<img class="op-poster" src="${posterUrl}" alt="视频封面" />` : ""}
         <video class="op-video" playsinline preload="auto" ${posterUrl ? `poster="${posterUrl}"` : ""}></video>
         ${isSoftware ? `<canvas class="op-sw-canvas"></canvas>` : ""}
-        <div class="op-loading-overlay">
+        <div class="op-loading-overlay" aria-hidden="true">
           <span class="op-spinner"></span>
-          <span class="op-loading-text">正在加载 512Kbps 分段流...</span>
+          <div class="op-loading-bar"><span></span></div>
         </div>
+        <button type="button" class="op-center-play" aria-label="播放视频">
+          <svg class="ui-ico" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5-11-6.5z"/></svg>
+        </button>
         <div class="op-controls">
-          <button type="button" class="op-btn op-play-btn" aria-label="播放/暂停">
+          <button type="button" class="op-btn op-play-btn" aria-label="播放/暂停" title="播放/暂停">
             <svg class="ui-ico op-ico-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5-11-6.5z"/></svg>
             <svg class="ui-ico op-ico-pause hidden" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
           </button>
@@ -206,12 +209,11 @@
             </div>
             <input type="range" class="op-seek-input" min="0" max="1000" value="0" aria-label="播放进度" />
           </div>
-          <span class="op-decode-pill" title="当前解码模式（可在管理后台通用设置切换）">${isSoftware ? "软解" : "硬解"} · 512K</span>
-          <button type="button" class="op-btn op-mute-btn" aria-label="静音/取消静音">
+          <button type="button" class="op-btn op-mute-btn" aria-label="静音/取消静音" title="静音/取消静音">
             <svg class="ui-ico op-ico-vol" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>
             <svg class="ui-ico op-ico-mute hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M22 9l-6 6M16 9l6 6"/></svg>
           </button>
-          <button type="button" class="op-btn op-fs-btn" aria-label="全屏">
+          <button type="button" class="op-btn op-fs-btn" aria-label="全屏" title="全屏">
             <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
           </button>
         </div>
@@ -222,6 +224,7 @@
     const video = root.querySelector(".op-video");
     const swCanvas = root.querySelector(".op-sw-canvas");
     const swCtx = swCanvas ? swCanvas.getContext("2d", { alpha: false }) : null;
+    const centerPlayBtn = root.querySelector(".op-center-play");
     const playBtn = root.querySelector(".op-play-btn");
     const icoPlay = root.querySelector(".op-ico-play");
     const icoPause = root.querySelector(".op-ico-pause");
@@ -240,6 +243,7 @@
 
     function syncPlayState() {
       const paused = video.paused;
+      root.classList.toggle("is-paused", paused);
       icoPlay.classList.toggle("hidden", !paused);
       icoPause.classList.toggle("hidden", paused);
     }
@@ -273,7 +277,7 @@
 
     function markReady() {
       if (destroyed) return;
-      root.classList.remove("is-loading");
+      root.classList.remove("is-loading", "is-buffering");
       root.classList.add("is-ready");
       if (isSoftware && !swRafId) {
         renderSoftwareFrame();
@@ -288,7 +292,16 @@
       }
     }
 
-    playBtn.onclick = togglePlay;
+    playBtn.onclick = (e) => {
+      e.stopPropagation();
+      togglePlay();
+    };
+    if (centerPlayBtn) {
+      centerPlayBtn.onclick = (e) => {
+        e.stopPropagation();
+        togglePlay();
+      };
+    }
     video.onclick = togglePlay;
     if (swCanvas) swCanvas.onclick = togglePlay;
 
@@ -299,13 +312,15 @@
       }
     };
 
-    muteBtn.onclick = () => {
+    muteBtn.onclick = (e) => {
+      e.stopPropagation();
       video.muted = !video.muted;
       icoVol.classList.toggle("hidden", video.muted);
       icoMute.classList.toggle("hidden", !video.muted);
     };
 
-    fsBtn.onclick = () => {
+    fsBtn.onclick = (e) => {
+      e.stopPropagation();
       if (document.fullscreenElement) {
         document.exitFullscreen().catch(() => {});
       } else if (root.requestFullscreen) {
@@ -315,8 +330,21 @@
       }
     };
 
-    video.addEventListener("play", syncPlayState);
+    video.addEventListener("play", () => {
+      syncPlayState();
+      root.classList.remove("is-buffering");
+    });
+    video.addEventListener("playing", () => {
+      markReady();
+      syncPlayState();
+    });
     video.addEventListener("pause", syncPlayState);
+    video.addEventListener("ended", syncPlayState);
+    video.addEventListener("waiting", () => {
+      if (!destroyed && root.classList.contains("is-ready")) {
+        root.classList.add("is-buffering");
+      }
+    });
     video.addEventListener("timeupdate", syncTime);
     video.addEventListener("progress", syncTime);
     video.addEventListener("loadedmetadata", syncTime);
@@ -331,8 +359,6 @@
         try { hls.destroy(); } catch (_e) {}
         hls = null;
       }
-      const pill = root.querySelector(".op-decode-pill");
-      if (pill) pill.textContent = isSoftware ? "软解 · 原画" : "硬解 · 原画";
       video.src = fallbackUrl;
       video.load();
     }
