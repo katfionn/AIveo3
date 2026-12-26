@@ -1,3 +1,4 @@
+import json
 """Structured LLM/AIGC telemetry logging and observability metrics aggregation."""
 
 import math
@@ -5,6 +6,42 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 import db
+
+
+
+_SECRET_KEYS = ("api_key", "apikey", "authorization", "secret", "password", "token", "access_key", "secret_key")
+
+
+def _sanitize_payload(obj: Any, depth: int = 0) -> Any:
+    if depth > 6:
+        return "[truncated]"
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            kl = str(k).lower()
+            if any(sk in kl for sk in _SECRET_KEYS):
+                out[k] = "***REDACTED***"
+            else:
+                out[k] = _sanitize_payload(v, depth + 1)
+        return out
+    if isinstance(obj, list):
+        return [_sanitize_payload(x, depth + 1) for x in obj[:50]]
+    if isinstance(obj, str) and len(obj) > 4000:
+        return obj[:4000] + f"... [+{len(obj) - 4000} chars]"
+    return obj
+
+
+def _dump_payload_json(payload: Optional[Dict[str, Any]]) -> str:
+    if not payload:
+        return "{}"
+    try:
+        cleaned = _sanitize_payload(payload)
+        raw = json.dumps(cleaned, ensure_ascii=False, default=str)
+        if len(raw) > 16000:
+            raw = raw[:16000] + '..."'
+        return raw
+    except Exception:
+        return "{}"
 
 
 def record_api_log(
@@ -32,6 +69,8 @@ def record_api_log(
     estimated_cost_usd: float = 0.0,
     error_detail: Optional[str] = None,
     trace_id: Optional[str] = None,
+    request_payload: Optional[Dict[str, Any]] = None,
+    response_payload: Optional[Dict[str, Any]] = None,
 ) -> str:
     log_id = str(uuid.uuid4())
     trace = trace_id or str(uuid.uuid4())[:12]
@@ -43,8 +82,9 @@ def record_api_log(
                 id, trace_id, created_at, client_ip, user_id, username, session_id, task_id,
                 mode, provider, variant_id, account_name, model_id, endpoint_url,
                 request_summary, response_summary, http_status, status, latency_ms, ttft_ms,
-                prompt_tokens, completion_tokens, total_tokens, estimated_cost_usd, error_detail
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                prompt_tokens, completion_tokens, total_tokens, estimated_cost_usd, error_detail,
+                request_payload_json, response_payload_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 log_id,
@@ -72,6 +112,8 @@ def record_api_log(
                 int(total_tokens or (prompt_tokens + completion_tokens)),
                 float(estimated_cost_usd or 0.0),
                 (error_detail or "")[:2000] if error_detail else None,
+                _dump_payload_json(request_payload),
+                _dump_payload_json(response_payload),
             ),
         )
     return log_id
@@ -97,6 +139,43 @@ def _normalize_log_row(row: Any) -> Dict[str, Any]:
     d["estimated_cost_usd"] = float(d.get("estimated_cost_usd") or 0.0)
     d["http_status"] = int(d.get("http_status") or (200 if d["status"] == "success" else 500))
     d["is_legacy"] = str(d.get("variant_id") or "") == "legacy_v1" or str(d.get("trace_id") or "").startswith("legacy")
+    req_raw = d.get("request_payload_json") or "{}"
+    resp_raw = d.get("response_payload_json") or "{}"
+    try:
+        req_parsed = json.loads(req_raw) if isinstance(req_raw, str) else (req_raw or {})
+    except Exception:
+        req_parsed = {"raw": str(req_raw)}
+    try:
+        resp_parsed = json.loads(resp_raw) if isinstance(resp_raw, str) else (resp_raw or {})
+    except Exception:
+        resp_parsed = {"raw": str(resp_raw)}
+    if not req_parsed:
+        req_parsed = {
+            "mode": d.get("mode") or "",
+            "provider": d.get("provider"),
+            "variant_id": d.get("variant_id") or "",
+            "model_id": d.get("model_id"),
+            "endpoint_url": d.get("endpoint_url") or "",
+            "request_summary": d.get("request_summary") or "",
+        }
+    if not resp_parsed:
+        resp_parsed = {
+            "http_status": d.get("http_status"),
+            "status": d.get("status"),
+            "response_summary": d.get("response_summary") or "",
+            "error_detail": d.get("error_detail"),
+            "latency_ms": d.get("latency_ms"),
+            "ttft_ms": d.get("ttft_ms"),
+            "tokens": {
+                "prompt": d.get("prompt_tokens"),
+                "completion": d.get("completion_tokens"),
+                "total": d.get("total_tokens"),
+            },
+        }
+    d["request_payload"] = req_parsed
+    d["response_payload"] = resp_parsed
+    d["request_raw"] = json.dumps(req_parsed, ensure_ascii=False, indent=2)
+    d["response_raw"] = json.dumps(resp_parsed, ensure_ascii=False, indent=2)
     return d
 
 

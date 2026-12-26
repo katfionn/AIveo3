@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 import db
 import provider_registry
 from adapters import create_adapter
-from adapters.base import GenerationRequest
+from adapters.base import GenerationRequest, match_closest_aspect_ratio, probe_media_dimensions
 from services import context_router, media_service, session_service, telemetry
 
 EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=6)
@@ -29,6 +29,7 @@ def submit_task(
     negative_prompt: str = "",
     aspect_ratio: str = "16:9",
     duration_sec: int = 5,
+    resolution: str = "",
     reference_media_ids: Optional[List[str]] = None,
     source_media_id: Optional[str] = None,
     last_frame_media_id: Optional[str] = None,
@@ -119,6 +120,7 @@ def submit_task(
         negative_prompt=negative_prompt,
         aspect_ratio=aspect_ratio,
         duration_sec=duration_sec,
+        resolution=resolution,
         reference_media_ids=reference_media_ids or [],
         source_media_id=source_media_id,
         last_frame_media_id=last_frame_media_id,
@@ -154,6 +156,7 @@ def _execute_task_worker(
     negative_prompt: str,
     aspect_ratio: str,
     duration_sec: int,
+    resolution: str = "",
     reference_media_ids: List[str],
     source_media_id: Optional[str],
     last_frame_media_id: Optional[str],
@@ -199,6 +202,32 @@ def _execute_task_worker(
                 client_ip=client_ip,
                 exclude_latest_turn=True,
             )
+
+        # 4.1 Text-to-image with reference image(s): reverse-engineer detailed 200-1000 char prompt via VLM first
+        if mode == "text2image" and ref_paths:
+            _update_task(task_id, progress=12)
+            reversed_prompt = context_router.reverse_engineer_image_prompt(
+                image_paths=ref_paths,
+                user_prompt=final_prompt,
+                session_id=session_id,
+                user=user,
+                client_ip=client_ip,
+            )
+            if reversed_prompt and reversed_prompt != final_prompt:
+                final_prompt = reversed_prompt
+                # Clear reference_images so pure text2image endpoints (Imagen/DALL-E/Wanx) don't reject unexpected images
+                ref_paths = []
+
+        # Edit modes (image_edit / video_edit): preserve input media aspect ratio when set to auto/match_input
+        resolved_aspect_ratio = (aspect_ratio or "").strip()
+        if mode in ("image_edit", "video_edit") and resolved_aspect_ratio in ("", "auto", "match_input"):
+            probe_target = source_video_path if mode == "video_edit" else (ref_paths[0] if ref_paths else None)
+            if probe_target:
+                pw, ph = probe_media_dimensions(probe_target)
+                if pw and ph:
+                    allowed = model_meta.get("aspect_ratios") or (["16:9", "9:16"] if mode == "video_edit" else ["1:1", "16:9", "9:16", "4:3", "3:4"])
+                    resolved_aspect_ratio = match_closest_aspect_ratio(pw, ph, allowed, fallback=allowed[0])
+
         extra_params: Dict[str, Any] = {}
         if chat_messages:
             extra_params["chat_messages"] = chat_messages
@@ -208,8 +237,9 @@ def _execute_task_worker(
             model_id=model_meta["id"],
             prompt=final_prompt,
             negative_prompt=negative_prompt,
-            aspect_ratio=aspect_ratio,
+            aspect_ratio=resolved_aspect_ratio or "16:9",
             duration_sec=duration_sec,
+            resolution=(resolution or "").strip(),
             reference_images=ref_paths,
             source_video_path=source_video_path,
             last_frame_image=last_frame_path,
@@ -287,6 +317,39 @@ def _execute_task_worker(
             completion_tokens=result.completion_tokens,
             total_tokens=result.total_tokens,
             estimated_cost_usd=float(model_meta.get("estimated_cost_usd", 0.0)),
+            request_payload={
+                "mode": mode,
+                "provider": variant["vendor"],
+                "variant_id": variant["id"],
+                "account_name": account["name"],
+                "model_id": model_meta["id"],
+                "endpoint_url": endpoint_url,
+                "raw_prompt": raw_prompt,
+                "effective_prompt": final_prompt,
+                "negative_prompt": negative_prompt,
+                "aspect_ratio": resolved_aspect_ratio or aspect_ratio,
+                "duration_sec": duration_sec,
+                "resolution": resolution,
+                "reference_media_ids": reference_media_ids,
+                "source_media_id": source_media_id,
+                "last_frame_media_id": last_frame_media_id,
+            },
+            response_payload={
+                "http_status": result.http_status,
+                "status": "success",
+                "media_type": result.media_type,
+                "mime_type": result.mime_type,
+                "response_summary": result.response_summary,
+                "text_content": (result.text_content or "")[:2000],
+                "raw_metadata": result.raw_metadata or {},
+                "latency_ms": duration_ms,
+                "ttft_ms": result.ttft_ms,
+                "tokens": {
+                    "prompt": result.prompt_tokens,
+                    "completion": result.completion_tokens,
+                    "total": result.total_tokens,
+                },
+            },
         )
 
         # Trigger automatic <=10-turn summarization asynchronously if threshold reached
@@ -337,6 +400,27 @@ def _execute_task_worker(
             status="error",
             latency_ms=duration_ms,
             error_detail=err_msg,
+            request_payload={
+                "mode": mode,
+                "provider": variant["vendor"],
+                "variant_id": variant["id"],
+                "account_name": account["name"],
+                "model_id": model_meta["id"],
+                "endpoint_url": endpoint_url,
+                "raw_prompt": raw_prompt,
+                "aspect_ratio": aspect_ratio,
+                "duration_sec": duration_sec,
+                "resolution": resolution,
+                "reference_media_ids": reference_media_ids,
+                "source_media_id": source_media_id,
+                "last_frame_media_id": last_frame_media_id,
+            },
+            response_payload={
+                "http_status": 500,
+                "status": "error",
+                "error_detail": err_msg,
+                "latency_ms": duration_ms,
+            },
         )
 
 

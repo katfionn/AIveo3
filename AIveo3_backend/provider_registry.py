@@ -52,10 +52,33 @@ def get_model_meta(variant_id: str, model_id: str) -> Optional[Dict[str, Any]]:
     return infer_model_meta(variant, model_id)
 
 
+def normalize_aliyun_maas_origin(raw: str) -> str:
+    """Normalize any of Aliyun MaaS's 3 URL forms (bare host, /compatible-mode/v1, /api/v1) into https://<host>."""
+    s = (raw or "").strip().rstrip("/")
+    if not s:
+        return ""
+    if not s.startswith("http://") and not s.startswith("https://"):
+        s = "https://" + s
+    for suffix in ("/compatible-mode/v1", "/compatible-mode", "/api/v1", "/v1"):
+        if s.endswith(suffix):
+            s = s[: -len(suffix)].rstrip("/")
+            break
+    return s
+
+
 def resolve_base_url(variant: Dict[str, Any], credentials: Dict[str, Any]) -> str:
     """Resolve effective base URL from variant template and account credentials."""
+    vid = variant.get("id", "")
     custom = (credentials.get("custom_base_url") or "").strip().rstrip("/")
+    if vid == "aliyun_bailian_maas":
+        maas_raw = (credentials.get("maas_host") or custom or "").strip()
+        if maas_raw:
+            origin = normalize_aliyun_maas_origin(maas_raw)
+            if origin:
+                return f"{origin}/api/v1"
     if custom:
+        if not custom.startswith("http://") and not custom.startswith("https://"):
+            custom = "https://" + custom
         return custom
     template = variant.get("base_url", "")
     safe_vars = {k: str(v).strip() for k, v in credentials.items() if v is not None}
@@ -140,6 +163,8 @@ def infer_model_meta(
                 meta["aspect_ratios"] = list(m["aspect_ratios"])
             if isinstance(m.get("durations"), list) and m["durations"]:
                 meta["durations"] = list(m["durations"])
+            if isinstance(m.get("resolutions"), list) and m["resolutions"]:
+                meta["resolutions"] = list(m["resolutions"])
             break
     return meta
 
@@ -287,6 +312,8 @@ def normalize_model_meta(variant: Dict[str, Any], item: Dict[str, Any]) -> Dict[
             merged["aspect_ratios"] = list(item["aspect_ratios"])
         if isinstance(item.get("durations"), list) and item["durations"] and not merged["durations"]:
             merged["durations"] = list(item["durations"])
+        if isinstance(item.get("resolutions"), list) and item["resolutions"] and not merged.get("resolutions"):
+            merged["resolutions"] = list(item["resolutions"])
 
     return merged
 
@@ -374,23 +401,26 @@ def fetch_live_models_from_api(variant: Dict[str, Any], credentials: Dict[str, A
             if "{" in base_url and "}" in base_url:
                 return {
                     "ok": False,
-                    "error": "请先填写完整的业务空间 ID (workspace_id) 与地域 (region)，或填写自定义反代 Base URL",
+                    "error": "请先填写专属 MaaS 地址 / API Host，或完整的业务空间 ID (workspace_id) 与地域 (region)",
                     "models": [],
                 }
             headers = {"Authorization": f"Bearer {api_key}"}
             ws_id = (credentials.get("workspace_id") or "").strip()
-            if ws_id:
+            if ws_id and variant["id"] not in ("aliyun_bailian_maas", "aliyun_bailian_coding_plan"):
                 headers["X-DashScope-WorkSpace"] = ws_id
             compat_base = base_url
-            if "dashscope.aliyuncs.com" in compat_base or "dashscope-intl.aliyuncs.com" in compat_base:
+            if variant["id"] == "aliyun_bailian_coding_plan":
+                url = f"{compat_base}/models"
+                resp = requests.get(url, headers=headers, proxies=proxies, timeout=timeout)
+            elif "maas.aliyuncs.com" in compat_base or variant["id"] == "aliyun_bailian_maas":
+                origin = normalize_aliyun_maas_origin(compat_base)
+                resp = requests.get(f"{origin}/compatible-mode/v1/models", headers=headers, proxies=proxies, timeout=timeout)
+                if resp.status_code == 404:
+                    resp = requests.get(f"{compat_base}/models", headers=headers, proxies=proxies, timeout=timeout)
+            elif "dashscope.aliyuncs.com" in compat_base or "dashscope-intl.aliyuncs.com" in compat_base:
                 host = compat_base.split("/api/")[0]
                 url = f"{host}/compatible-mode/v1/models"
                 resp = requests.get(url, headers=headers, proxies=proxies, timeout=timeout)
-            elif "maas.aliyuncs.com" in compat_base:
-                host = compat_base.split("/api/")[0]
-                resp = requests.get(f"{host}/compatible-mode/v1/models", headers=headers, proxies=proxies, timeout=timeout)
-                if resp.status_code == 404:
-                    resp = requests.get(f"{compat_base}/models", headers=headers, proxies=proxies, timeout=timeout)
             else:
                 url = f"{compat_base}/models"
                 resp = requests.get(url, headers=headers, proxies=proxies, timeout=timeout)
@@ -406,10 +436,28 @@ def fetch_live_models_from_api(variant: Dict[str, Any], credentials: Dict[str, A
                     continue
                 seen.add(mid)
                 out.append(infer_model_meta(variant, mid, raw_api_meta=item if isinstance(item, dict) else None))
+            live_count = len(out)
+            # DashScope /compatible-mode/v1/models omits async Wan video/image synthesis models; merge official catalog entries
+            for m in variant.get("models", []):
+                mid = str(m.get("id") or "").strip()
+                if mid and mid not in seen:
+                    seen.add(mid)
+                    out.append(infer_model_meta(variant, mid, display_name=m.get("name")))
             out.sort(key=lambda m: (0 if m.get("recommended_media") else 1, m["id"]))
-            return {"ok": True, "models": out, "source": "live_api", "message": f"已实时拉取 {len(out)} 个阿里云百炼模型"}
+            extra_count = len(out) - live_count
+            msg = (
+                f"已实时拉取 {live_count} 个在线模型并补全 {extra_count} 个官方预设模型（共 {len(out)} 个）"
+                if extra_count > 0
+                else f"已实时拉取 {live_count} 个在线模型"
+            )
+            return {
+                "ok": True,
+                "models": out,
+                "source": "live_api",
+                "message": msg,
+            }
 
-        if vendor in ("bytedance", "tencent"):
+        if vendor in ("bytedance", "tencent", "minimax"):
             api_key = (credentials.get("api_key") or "").strip()
             if not api_key:
                 return {"ok": False, "error": "请先填写 API Key", "models": []}
@@ -440,7 +488,7 @@ def fetch_live_models_from_api(variant: Dict[str, Any], credentials: Dict[str, A
             msg = f"已拉取 {live_count} 个在线模型并补全官方预设（共 {len(out)} 个）" if live_count else f"已加载 {len(out)} 个官方预设模型"
             return {"ok": True, "models": out, "source": "live_api" if live_count else "curated_official", "message": msg}
 
-        if vendor in ("kuaishou", "minimax", "runway", "vidu", "bfl", "luma", "midjourney"):
+        if vendor in ("kuaishou", "runway", "vidu", "bfl", "luma", "midjourney"):
             api_key = (credentials.get("api_key") or "").strip()
             ak = (credentials.get("access_key") or "").strip()
             sk = (credentials.get("secret_key") or "").strip()
@@ -540,6 +588,7 @@ def filter_models_for_accounts(
                     "capabilities": caps,
                     "aspect_ratios": model.get("aspect_ratios", []),
                     "durations": model.get("durations", []),
+                    "resolutions": model.get("resolutions", []),
                     "supports_negative_prompt": bool(model.get("supports_negative_prompt", False)),
                     "mask_mode": model.get("mask_mode", "none"),
                     "supports_canvas_edit": bool(model.get("supports_canvas_edit", False)),
