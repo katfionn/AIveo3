@@ -17,14 +17,31 @@ from adapters.base import (
 )
 
 ASPECT_TO_OPENAI_SIZE = {
+    "auto": "auto",
+    "match_input": "auto",
     "1:1": "1024x1024",
     "16:9": "1536x1024",
+    "21:9": "1536x1024",
     "3:2": "1536x1024",
     "4:3": "1536x1024",
     "9:16": "1024x1536",
     "2:3": "1024x1536",
     "3:4": "1024x1536",
     "4:5": "1024x1536",
+}
+
+ASPECT_TO_GPT_IMAGE_CUSTOM_SIZE = {
+    "auto": "auto",
+    "match_input": "auto",
+    "1:1": "1024x1024",
+    "16:9": "1536x864",
+    "9:16": "864x1536",
+    "4:3": "1344x1008",
+    "3:4": "1008x1344",
+    "3:2": "1536x1024",
+    "2:3": "1024x1536",
+    "4:5": "1024x1280",
+    "21:9": "1792x768",
 }
 
 
@@ -100,9 +117,15 @@ class OpenAIProviderAdapter(BaseProviderAdapter):
         req: GenerationRequest,
         progress_cb: Optional[Callable[[int, str], None]],
     ) -> GenerationResult:
-        size = ASPECT_TO_OPENAI_SIZE.get(req.aspect_ratio, "1024x1024")
-        if req.model_id == "dall-e-3":
+        low_mid = (req.model_id or "").lower()
+        if any(k in low_mid for k in ("gpt-image-2", "sunburst", "flare")):
+            size = ASPECT_TO_GPT_IMAGE_CUSTOM_SIZE.get(req.aspect_ratio or "auto", "auto")
+        elif req.model_id == "dall-e-3":
             size = {"16:9": "1792x1024", "9:16": "1024x1792"}.get(req.aspect_ratio, "1024x1024")
+        elif req.mode == "image_edit" and req.aspect_ratio in ("", "auto", "match_input"):
+            size = "auto"
+        else:
+            size = ASPECT_TO_OPENAI_SIZE.get(req.aspect_ratio, "1024x1024")
 
         t0 = time.time()
         if req.reference_images and req.mode in ("image_edit", "ref2image", "ecommerce"):
@@ -311,7 +334,11 @@ class OpenAIProviderAdapter(BaseProviderAdapter):
     ) -> GenerationResult:
         url = provider_registry.resolve_endpoint(self.variant, self.credentials, "video_generate")
         headers = self._build_headers(json_content=True)
-        size = {"16:9": "1280x720", "9:16": "720x1280", "1:1": "1024x1024"}.get(req.aspect_ratio, "1280x720")
+        res_low = str(req.resolution or "").strip().lower()
+        if res_low in ("1080p", "2k", "4k"):
+            size = {"16:9": "1920x1080", "9:16": "1080x1920", "1:1": "1024x1024"}.get(req.aspect_ratio, "1920x1080")
+        else:
+            size = {"16:9": "1280x720", "9:16": "720x1280", "1:1": "1024x1024"}.get(req.aspect_ratio, "1280x720")
         payload: Dict[str, Any] = {
             "model": req.model_id,
             "prompt": req.prompt,

@@ -13,6 +13,7 @@ from adapters.multivendor_adapter import (
     MidjourneyProxyAdapter,
     MiniMaxHailuoAdapter,
     RunwayAdapter,
+    TencentTokenHubAdapter,
     ViduAdapter,
 )
 from adapters.openai_adapter import OpenAIProviderAdapter
@@ -22,8 +23,10 @@ def create_adapter(variant: Dict[str, Any], credentials: Dict[str, Any]) -> Base
     vendor = variant.get("vendor")
     if vendor == "google":
         return GoogleProviderAdapter(variant, credentials)
-    if vendor in ("openai", "tencent"):
+    if vendor == "openai":
         return OpenAIProviderAdapter(variant, credentials)
+    if vendor == "tencent":
+        return TencentTokenHubAdapter(variant, credentials)
     if vendor == "aliyun":
         return AliyunBailianAdapter(variant, credentials)
     if vendor == "bytedance":
