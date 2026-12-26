@@ -168,6 +168,7 @@ def _base_profile(
     protocol: str,
     aspect_ratios: Optional[List[str]] = None,
     durations: Optional[List[int]] = None,
+    resolutions: Optional[List[str]] = None,
     supports_negative_prompt: bool = False,
     mask_mode: str = "none",
     attachment_slots: Optional[List[str]] = None,
@@ -187,6 +188,7 @@ def _base_profile(
         "protocol": protocol,
         "aspect_ratios": list(aspect_ratios or []),
         "durations": list(durations or []),
+        "resolutions": list(resolutions or []),
         "supports_negative_prompt": bool(supports_negative_prompt),
         "mask_mode": mask_mode,
         "supports_canvas_edit": mask_mode in ("native_mask", "composite_inpaint"),
@@ -240,14 +242,20 @@ _EMBED_MOD_PATTERNS = (
     "text-search", "text-similarity", "aqa",
 )
 
+_WORLD_3D_PATTERNS = (
+    "hy-3d", "tripo-3d", "miora-3d", "rodin-gen-3d", "hi3d", "hy-world",
+    "world-model", "genie-4", "genie-3", "hunyuan-3d",
+)
+
 _TEXT_CHAT_PATTERNS = (
     "claude", "deepseek", "llama", "mistral", "mixtral", "gemma",
     "qwq", "qwen-max", "qwen-plus", "qwen-turbo", "qwen-long", "qwen-coder",
-    "qwen-vl", "qwen-omni", "qwen2", "qwen3", "kimi", "moonshot", "glm-4", "glm-5",
+    "qwen-vl", "qwen-omni", "qwen2", "qwen3", "qwen4", "kimi", "moonshot", "glm-4", "glm-5",
     "ernie", "yi-", "command-r", "sonar", "o1", "o3", "o4",
     "gpt-3.5", "gpt-4", "gpt-5", "chatgpt",
     "doubao-pro", "doubao-lite", "doubao-1.5", "doubao-seed-",
-    "hunyuan-turbo", "hunyuan-pro", "hunyuan-lite", "minimax-text", "abab",
+    "hunyuan-turbo", "hunyuan-pro", "hunyuan-lite", "minimax-text", "minimax-m", "abab",
+    "hy4", "hy3", "hy-mt", "hy-role", "hy-vision", "step-5", "mimo-v2",
     "code-", "codex",
 )
 
@@ -259,7 +267,8 @@ def _is_explicit_image_or_video_name(low: str) -> bool:
         "seedance", "seedream", "jimeng", "midjourney", "mj-", "niji",
         "hailuo", "minimax-video", "video", "gen-3", "gen-4", "gen3", "gen4",
         "runway", "vidu", "flux", "kontext", "muse", "movie-gen",
-        "hunyuan-dit", "hunyuan-video", "hunyuan-image", "kling", "sdxl",
+        "hunyuan-dit", "hunyuan-video", "hunyuan-image", "hy-image", "hy-video",
+        "wand-vega", "hidream", "magi-video", "minimax-h3", "minimax-image", "kling", "sdxl",
         "sd3", "stable-diffusion", "ideogram", "recraft", "luma", "ray-2",
         "ray-flash", "photon", "pika", "pixverse", "cogvideo", "z-image",
         "t2v", "i2v", "v2v", "kf2v", "r2v", "vace", "s2v", "t2i", "i2i",
@@ -270,6 +279,16 @@ def _is_explicit_image_or_video_name(low: str) -> bool:
 
 def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
     """Match a normalized lowercase model id against our curated multi-provider database."""
+
+    # 0. Exclude 3D & World models from image/video pickers
+    if any(p in low for p in _WORLD_3D_PATTERNS):
+        return _base_profile(
+            media_type="text",
+            capabilities=[],
+            protocol="non_chat",
+            estimated_cost_usd=0.05,
+            recommended_media=False,
+        )
 
     # 1. Google Veo (Video — Veo 2/3/3.1)
     if "veo" in low:
@@ -286,6 +305,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
             protocol="veo_predict" if vendor == "google" else "openai_video",
             aspect_ratios=["16:9", "9:16"],
             durations=[4, 6, 8] if is_veo3 else [5, 8],
+            resolutions=["720p", "1080p"] if is_veo3 else ["720p"],
             supports_negative_prompt=True,
             attachment_slots=["first_frame", "last_frame", "reference_image", "source_video"],
             max_attachments=3,
@@ -308,28 +328,27 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
             estimated_cost_usd=0.06 if "ultra" in low else 0.04,
         )
 
-    # 3a. Google Gemini Omni (Full-duplex Multimodal: text + image + video + audio)
+    # 3a. Google Gemini Omni (Interactions API Video Generation / Editing / Extension — NOT image generation)
     if "gemini" in low and "omni" in low:
         return _base_profile(
-            media_type="multimodal",
+            media_type="video",
             capabilities=[
                 "text2video",
                 "img2video",
+                "first_last_frame",
                 "ref2video",
                 "video_edit",
-                "text2image",
-                "ref2image",
-                "image_edit",
-                "text_chat",
+                "video_extend",
             ],
-            protocol="gemini_multimodal" if vendor == "google" else "openai_multimodal",
-            aspect_ratios=["16:9", "9:16", "1:1", "3:4", "4:3", "4:5"],
-            durations=[4, 6, 8],
+            protocol="gemini_interactions" if vendor == "google" else "openai_video",
+            aspect_ratios=["16:9", "9:16"],
+            durations=[3, 5, 8, 10, 15],
+            resolutions=["360p", "720p", "1080p", "4k"],
             supports_negative_prompt=False,
-            mask_mode="composite_inpaint",
-            attachment_slots=["source_image", "reference_image", "first_frame", "source_video"],
+            mask_mode="none",
+            attachment_slots=["first_frame", "last_frame", "reference_image", "source_video"],
             max_attachments=6,
-            estimated_cost_usd=0.08 if "pro" in low else 0.04,
+            estimated_cost_usd=0.70,
             recommended_media=True,
         )
 
@@ -355,6 +374,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
             protocol="openai_video",
             aspect_ratios=["16:9", "9:16", "1:1"],
             durations=[4, 8, 12] if "sora-2" in low else [5, 10, 15, 20],
+            resolutions=["480p", "720p", "1080p"],
             supports_negative_prompt=False,
             attachment_slots=["first_frame", "reference_image", "source_video"],
             max_attachments=3,
@@ -367,7 +387,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
             media_type="image",
             capabilities=["text2image", "ref2image", "image_edit"],
             protocol="openai_image",
-            aspect_ratios=["1:1", "3:2", "2:3"],
+            aspect_ratios=["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "4:5", "21:9"],
             supports_negative_prompt=False,
             mask_mode="native_mask",
             attachment_slots=["source_image", "reference_image"],
@@ -438,7 +458,8 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
             capabilities=caps,
             protocol="dashscope_video" if vendor == "aliyun" else "openai_video",
             aspect_ratios=["16:9", "9:16", "1:1", "4:3", "3:4"],
-            durations=[5, 10, 15] if "2.7" in low else [5, 10],
+            durations=[5, 10, 15] if any(v in low for v in ("3.0", "2.7", "2.6")) else [5, 10],
+            resolutions=["480P", "720P"] if ("2.1" in low or "vace" in low) else ["480P", "720P", "1080P"],
             supports_negative_prompt=True,
             attachment_slots=["first_frame", "last_frame", "reference_image", "source_video"],
             max_attachments=3,
@@ -446,10 +467,20 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
         )
 
     if "qwen-image" in low or "z-image" in low:
-        can_edit = "edit" in low
+        is_edit_only = "edit" in low
+        is_unified_qwen = any(v in low for v in ("qwen-image-3", "qwen-image-2.1", "qwen-image-2.0"))
+        if is_edit_only:
+            caps = ["ref2image", "image_edit"]
+            can_edit = True
+        elif is_unified_qwen:
+            caps = ["text2image", "ref2image", "image_edit"]
+            can_edit = True
+        else:
+            caps = ["text2image"]
+            can_edit = False
         return _base_profile(
             media_type="image",
-            capabilities=["ref2image", "image_edit"] if can_edit else ["text2image"],
+            capabilities=caps,
             protocol="dashscope_image" if vendor == "aliyun" else "openai_image",
             aspect_ratios=["1:1", "3:4", "4:3", "9:16", "16:9"],
             supports_negative_prompt=True,
@@ -471,6 +502,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
             protocol="openai_video",
             aspect_ratios=["16:9", "9:16", "1:1", "4:3", "3:4"],
             durations=[5, 10],
+            resolutions=["720p", "1080p"],
             supports_negative_prompt=False,
             attachment_slots=["first_frame", "last_frame", "reference_image", "source_video"],
             max_attachments=4,
@@ -514,6 +546,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
             protocol="openai_video",
             aspect_ratios=["16:9", "9:16", "1:1"],
             durations=[5, 10],
+            resolutions=["720p", "1080p"],
             supports_negative_prompt=True,
             attachment_slots=["first_frame", "last_frame", "reference_image", "source_video"],
             max_attachments=4,
@@ -543,12 +576,37 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
             protocol="openai_video",
             aspect_ratios=["16:9", "9:16", "1:1", "4:3", "3:4"],
             durations=[5, 10],
+            resolutions=["720p", "1080p"],
             attachment_slots=["first_frame", "last_frame", "source_video"],
             max_attachments=2,
             estimated_cost_usd=0.25,
         )
 
-    # 10. MiniMax / Hailuo
+    # 10. MiniMax / Hailuo (incl. Dec 2026 H3 Video V2 & H3 Image)
+    if "minimax-h3-image" in low or "minimax-image-h3" in low or low.startswith("image-01") or "minimax-image" in low:
+        is_h3_img = "h3" in low
+        return _base_profile(
+            media_type="image",
+            capabilities=["text2image", "ref2image", "image_edit"],
+            protocol="minimax_h3_image" if (is_h3_img and vendor == "minimax") else "openai_image",
+            aspect_ratios=["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9"],
+            mask_mode="composite_inpaint",
+            attachment_slots=["source_image", "reference_image"],
+            max_attachments=9 if is_h3_img else 2,
+            estimated_cost_usd=0.02 if "highspeed" in low else 0.035,
+        )
+    if "minimax-h3" in low or "minimax-video-h3" in low:
+        return _base_profile(
+            media_type="video",
+            capabilities=["text2video", "img2video", "first_last_frame", "ref2video"],
+            protocol="minimax_h3_video" if vendor == "minimax" else "openai_video",
+            aspect_ratios=["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+            durations=[4, 5, 6, 8, 10, 15],
+            resolutions=["480P", "768P", "1080P", "2K"],
+            attachment_slots=["first_frame", "last_frame", "reference_image", "source_video"],
+            max_attachments=9,
+            estimated_cost_usd=0.10 if "lite" in low else (0.30 if "max" in low else 0.20),
+        )
     if any(k in low for k in ("hailuo", "minimax-video", "t2v-01", "i2v-01", "s2v-01")) or low.startswith("video-01"):
         if "t2v-01" in low:
             caps = ["text2video"]
@@ -567,6 +625,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
             protocol="openai_video",
             aspect_ratios=["16:9", "9:16", "1:1"],
             durations=[6, 10],
+            resolutions=["720p", "1080p"],
             attachment_slots=["first_frame", "reference_image", "source_video"],
             max_attachments=2,
             estimated_cost_usd=0.18,
@@ -595,6 +654,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
             protocol="openai_video",
             aspect_ratios=["16:9", "9:16", "1:1"],
             durations=[4, 5, 8],
+            resolutions=["720p", "1080p"],
             attachment_slots=["first_frame", "last_frame", "reference_image", "source_video"],
             max_attachments=3,
             estimated_cost_usd=0.16,
@@ -639,6 +699,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
             protocol="openai_video",
             aspect_ratios=["16:9", "9:16", "1:1"],
             durations=[5, 10],
+            resolutions=["720p", "1080p"],
             attachment_slots=["reference_image", "source_video"],
             max_attachments=2,
             estimated_cost_usd=0.25,
@@ -655,30 +716,37 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
             estimated_cost_usd=0.04,
         )
 
-    # 15. Tencent Hunyuan (Video / Image)
-    if "hunyuan-video" in low:
+    # 15. Tencent Hunyuan & TokenHub (Hy-Image / Hy-Video / WAND-Vega / HiDream)
+    if "hy-video" in low or "wand-vega-video" in low or "magi-video" in low or "hunyuan-video" in low:
+        is_hy_v15 = "hy-video" in low
         return _base_profile(
             media_type="video",
-            capabilities=_refine_video_caps_by_suffix(low, ["text2video", "img2video", "video_edit"]),
-            protocol="openai_video",
-            aspect_ratios=["16:9", "9:16", "1:1"],
-            durations=[5, 10],
-            supports_negative_prompt=True,
-            attachment_slots=["first_frame", "source_video"],
-            max_attachments=2,
-            estimated_cost_usd=0.16,
+            capabilities=["text2video", "img2video"] if is_hy_v15 else _refine_video_caps_by_suffix(low, ["text2video", "img2video", "video_edit"]),
+            protocol="tencent_hy_video" if (is_hy_v15 and vendor == "tencent") else "openai_video",
+            aspect_ratios=["16:9", "9:16", "1:1", "4:3", "3:4"],
+            durations=[5] if is_hy_v15 else [5, 10],
+            resolutions=["720p"] if is_hy_v15 else ["720p", "1080p"],
+            supports_negative_prompt=not is_hy_v15,
+            attachment_slots=["first_frame"] if is_hy_v15 else ["first_frame", "source_video"],
+            max_attachments=1 if is_hy_v15 else 2,
+            estimated_cost_usd=0.14 if is_hy_v15 else 0.16,
         )
-    if "hunyuan-dit" in low or "hunyuan-image" in low:
-        can_edit = "3.0" in low or "edit" in low
+    if "hy-image" in low or "wand-vega-image" in low or "hidream-image" in low or "hunyuan-dit" in low or "hunyuan-image" in low:
+        can_edit = any(k in low for k in ("hy-image", "wand-vega", "hidream", "3.0", "3.5", "edit"))
+        proto = (
+            "tencent_wand_image"
+            if ("wand-vega" in low and vendor == "tencent")
+            else ("tencent_hy_image" if ("hy-image" in low and vendor == "tencent") else "openai_image")
+        )
         return _base_profile(
             media_type="image",
             capabilities=["text2image", "ref2image", "image_edit"] if can_edit else ["text2image"],
-            protocol="openai_image",
-            aspect_ratios=["1:1", "3:4", "4:3", "9:16", "16:9"],
-            supports_negative_prompt=True,
+            protocol=proto,
+            aspect_ratios=["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3"],
+            supports_negative_prompt=False if ("hy-image" in low or "wand-vega" in low) else True,
             mask_mode="composite_inpaint" if can_edit else "none",
-            attachment_slots=["source_image"] if can_edit else [],
-            max_attachments=2 if can_edit else 0,
+            attachment_slots=["source_image", "reference_image"] if can_edit else [],
+            max_attachments=5 if can_edit else 0,
             estimated_cost_usd=0.03,
         )
 
@@ -705,6 +773,7 @@ def _match_curated_profile(low: str, vendor: str) -> Optional[Dict[str, Any]]:
             protocol="openai_video",
             aspect_ratios=["16:9", "9:16", "1:1"],
             durations=[5, 9, 10] if "ray" in low else [5, 10],
+            resolutions=["720p", "1080p"],
             attachment_slots=["first_frame", "last_frame", "source_video"],
             max_attachments=2,
             estimated_cost_usd=0.18,
@@ -843,6 +912,7 @@ def _resolve_from_official_meta(
             protocol=proto,
             aspect_ratios=aspect_ratios,
             durations=durations,
+            resolutions=["480p", "720p", "1080p"] if has_video else [],
             mask_mode=mask_mode,
             attachment_slots=slots,
             max_attachments=6 if (has_video and has_image) else (3 if (has_video or has_image) else 0),
@@ -874,6 +944,7 @@ def _resolve_from_official_meta(
                 protocol="veo_predict" if vendor == "google" else "openai_video",
                 aspect_ratios=["16:9", "9:16"],
                 durations=[5, 8],
+                resolutions=["720p", "1080p"],
                 attachment_slots=["first_frame", "reference_image", "source_video"],
                 max_attachments=3,
                 estimated_cost_usd=0.20,
@@ -930,6 +1001,8 @@ def _enrich_official_with_curated(
         merged["aspect_ratios"] = list(curated["aspect_ratios"])
     if curated.get("durations") and off_has_video:
         merged["durations"] = list(curated["durations"])
+    if curated.get("resolutions") and off_has_video:
+        merged["resolutions"] = list(curated["resolutions"])
     if curated.get("supports_negative_prompt"):
         merged["supports_negative_prompt"] = True
     if curated.get("mask_mode") and curated["mask_mode"] != "none" and "image_edit" in merged["capabilities"]:
@@ -967,7 +1040,11 @@ def resolve_model_capabilities(
     official_profile = _resolve_from_official_meta(official_meta, low, vendor)
 
     metadata_source = "inferred"
-    if official_profile is not None:
+    if "gemini" in low and "omni" in low and curated is not None:
+        # Gemini Omni 1.x Flash exclusively uses Interactions API for video generation/editing/extension (no image generation)
+        profile = dict(curated)
+        metadata_source = "official_api+curated" if official_meta else "curated"
+    elif official_profile is not None:
         if curated is not None:
             profile = _enrich_official_with_curated(official_profile, curated)
             metadata_source = "official_api+curated"
@@ -1006,6 +1083,7 @@ def resolve_model_capabilities(
                 protocol=proto,
                 aspect_ratios=["16:9", "9:16"],
                 durations=[5, 10],
+                resolutions=["480p", "720p", "1080p"],
                 attachment_slots=["first_frame", "reference_image", "source_video"],
                 max_attachments=2,
                 estimated_cost_usd=0.20,
