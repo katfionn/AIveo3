@@ -1299,18 +1299,66 @@
         })
         .join("");
 
+      const providersList = (state.catalog && state.catalog.providers) || [];
+      const activeProvider =
+        providersList.find((p) => (p.variants || []).some((v) => v.id === d.variant_id)) ||
+        providersList[0] ||
+        null;
+      const providerVariants = activeProvider ? activeProvider.variants || [] : allVariants;
+      const billingBadgeMeta = (v) => {
+        const bm = v.billing_mode || "pay_as_you_go";
+        const label =
+          v.billing_label ||
+          (bm === "subscription"
+            ? "订阅计划"
+            : bm === "maas_dedicated"
+              ? "专属实例"
+              : bm === "relay"
+                ? "兼容中转"
+                : "按量付费");
+        return { cls: `pe-bill-badge pe-bill-${bm}`, label };
+      };
+
       body.innerHTML = `
         <div class="form-stack">
           <div class="form-grid-2">
             <div class="field-group">
               <label>账号备注名称<span class="req-star">*</span></label>
-              <input id="pe-name" class="glass-input" value="${esc(d.name)}" required />
+              <input id="pe-name" class="glass-input" value="${esc(d.name)}" placeholder="例如：阿里云北京 MaaS / Gemini 主力" required />
             </div>
             <div class="field-group">
-              <label>服务商与接口变体<span class="req-star">*</span></label>
-              <select id="pe-variant" class="glass-select">
-                ${allVariants.map((v) => `<option value="${esc(v.id)}" ${v.id === d.variant_id ? "selected" : ""}>${esc(v.provider_name)} — ${esc(v.name)}</option>`).join("")}
+              <label>所属服务商<span class="req-star">*</span></label>
+              <select id="pe-provider" class="glass-select">
+                ${providersList
+                  .map(
+                    (p) =>
+                      `<option value="${esc(p.id)}" ${activeProvider && p.id === activeProvider.id ? "selected" : ""}>${esc(p.name)} (${(p.variants || []).length} 种接口)</option>`
+                  )
+                  .join("")}
               </select>
+              <input type="hidden" id="pe-variant" value="${esc(d.variant_id)}" />
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label>接口变体与计费方式<span class="req-star">*</span></label>
+            <div class="pe-variant-grid" id="pe-variant-grid">
+              ${providerVariants
+                .map((v) => {
+                  const active = v.id === d.variant_id;
+                  const b = billingBadgeMeta(v);
+                  const shortUrl = (v.base_url || "").replace(/^https?:\/\//, "");
+                  return `
+                    <button type="button" class="pe-variant-card ${active ? "active" : ""}" data-variant-id="${esc(v.id)}">
+                      <div class="pe-variant-card-top">
+                        <span class="pe-variant-card-name">${esc(v.name)}</span>
+                        <span class="${b.cls}">${esc(b.label)}</span>
+                      </div>
+                      <div class="pe-variant-card-url mono-num">${esc(shortUrl || "自定义 Base URL")}</div>
+                    </button>
+                  `;
+                })
+                .join("")}
             </div>
           </div>
 
@@ -1342,14 +1390,26 @@
         </div>
       `;
 
-      const varSelect = document.getElementById("pe-variant");
-      if (varSelect) {
-        varSelect.onchange = () => {
+      const provSelect = document.getElementById("pe-provider");
+      if (provSelect) {
+        provSelect.onchange = () => {
           syncEditDraftFromDom();
-          d.variant_id = varSelect.value;
-          renderProviderEditModalBody();
+          const chosen = providersList.find((p) => p.id === provSelect.value);
+          if (chosen && chosen.variants && chosen.variants.length) {
+            d.variant_id = chosen.variants[0].id;
+            renderProviderEditModalBody();
+          }
         };
       }
+      body.querySelectorAll(".pe-variant-card[data-variant-id]").forEach((card) => {
+        card.onclick = () => {
+          const nextVid = card.dataset.variantId;
+          if (!nextVid || nextVid === d.variant_id) return;
+          syncEditDraftFromDom();
+          d.variant_id = nextVid;
+          renderProviderEditModalBody();
+        };
+      });
       upgradeSelects(body);
     } else if (state.editTab === "advanced") {
       body.innerHTML = `
