@@ -4,6 +4,11 @@
   const { request, setToken, toast, invalidateCache } = window.AIVeo3API;
   let currentUser = null;
   let currentView = "studio";
+  let originalSiteTitle = "AIVeo3 Studio";
+
+  function isServerLogsPath() {
+    return /^\/(server-log|slogs|server_log)\/?$/i.test(window.location.pathname || "");
+  }
   let videoDecodeMode = "hardware";
   let deferredInstallPrompt = null;
   let scrollRaf = null;
@@ -99,7 +104,8 @@
     }
     document.getElementById("login-view").classList.add("hidden");
     document.getElementById("app-shell").classList.remove("hidden");
-    document.getElementById("site-title").textContent = siteName || "AIVeo3 Studio";
+    originalSiteTitle = siteName || "AIVeo3 Studio";
+    document.getElementById("site-title").textContent = originalSiteTitle;
 
     const displayName = user.display_name || user.username;
     const roleText = user.role === "admin" ? "管理员" : user.role === "guest" ? "访客只读" : "创作者";
@@ -118,7 +124,19 @@
     document.getElementById("nav-admin-btn").classList.toggle("hidden", !isAdmin);
     document.getElementById("drawer-admin-btn").classList.toggle("hidden", !isAdmin);
     document.body.classList.toggle("is-guest-mode", user.role === "guest");
-    switchView("studio");
+    if (isServerLogsPath()) {
+      if (isAdmin) {
+        switchView("server_logs");
+      } else {
+        toast("仅管理员可访问服务日志页面", true);
+        if (window.history && window.history.replaceState) {
+          window.history.replaceState({}, "", "/");
+        }
+        switchView("studio");
+      }
+    } else {
+      switchView("studio");
+    }
   }
 
   function animateViewEnter(el) {
@@ -130,7 +148,7 @@
   }
 
   function switchView(view) {
-    if (view === "admin" && (!currentUser || currentUser.role !== "admin")) {
+    if ((view === "admin" || view === "server_logs") && (!currentUser || currentUser.role !== "admin")) {
       view = "studio";
     }
     const prevView = currentView;
@@ -148,17 +166,42 @@
     const studioEl = document.getElementById("studio-view");
     const portfolioEl = document.getElementById("portfolio-view");
     const adminEl = document.getElementById("admin-view");
+    const slogsEl = document.getElementById("server-logs-view");
     const composerDock = document.getElementById("morph-composer");
     const scrollLatestBtn = document.getElementById("scroll-latest-btn");
+    const siteTitleEl = document.getElementById("site-title");
+    const topSplitPill = document.getElementById("top-split-pill");
+    const mobileNewBtn = document.getElementById("mobile-new-session-btn");
+    const accountWrap = document.getElementById("account-menu-wrap");
+    const slogsBackBtn = document.getElementById("server-logs-back-btn");
 
+    const isSlogs = view === "server_logs";
     studioEl.classList.toggle("hidden", view !== "studio");
     portfolioEl.classList.toggle("hidden", view !== "portfolio");
     adminEl.classList.toggle("hidden", view !== "admin");
+    if (slogsEl) slogsEl.classList.toggle("hidden", !isSlogs);
     if (composerDock) composerDock.classList.toggle("hidden", view !== "studio");
     if (scrollLatestBtn && view !== "studio") scrollLatestBtn.classList.add("hidden");
 
+    // Top bar customization for standalone full-screen Server Logs mode
+    if (siteTitleEl) siteTitleEl.textContent = isSlogs ? "服务日志" : originalSiteTitle;
+    if (topSplitPill) topSplitPill.classList.toggle("hidden", isSlogs);
+    if (mobileNewBtn) mobileNewBtn.classList.toggle("hidden", isSlogs);
+    if (accountWrap) accountWrap.classList.toggle("hidden", isSlogs);
+    if (slogsBackBtn) {
+      slogsBackBtn.classList.toggle("hidden", !isSlogs);
+      slogsBackBtn.onclick = () => {
+        if (window.history && window.history.pushState) {
+          window.history.pushState({}, "", "/");
+        }
+        switchView("studio");
+      };
+    }
+
     if (prevView !== view) {
-      animateViewEnter(view === "studio" ? studioEl : view === "portfolio" ? portfolioEl : adminEl);
+      animateViewEnter(
+        view === "studio" ? studioEl : view === "portfolio" ? portfolioEl : view === "server_logs" ? slogsEl : adminEl
+      );
     }
     syncTopBar();
 
@@ -168,6 +211,10 @@
       syncTopBar();
     } else if (view === "admin") {
       window.AIVeo3Admin.open();
+      window.scrollTo({ top: 0, behavior: "instant" });
+      syncTopBar();
+    } else if (view === "server_logs") {
+      if (window.AIVeo3ServerLogs) window.AIVeo3ServerLogs.open();
       window.scrollTo({ top: 0, behavior: "instant" });
       syncTopBar();
     } else if (view === "studio") {

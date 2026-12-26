@@ -1,4 +1,4 @@
-const CACHE_NAME = "aiveo3-shell-v2.6.9";
+const CACHE_NAME = "aiveo3-shell-v2.7.0";
 const APP_SHELL = [
   "/",
   "/manifest.webmanifest",
