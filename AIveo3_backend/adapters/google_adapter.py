@@ -65,9 +65,11 @@ class GoogleProviderAdapter(BaseProviderAdapter):
         if req.mode == "text_chat":
             return self._run_gemini_chat(req, progress_cb)
         if req.mode in video_modes:
+            if protocol == "gemini_interactions" or ("gemini" in low_mid and "omni" in low_mid):
+                return self._run_gemini_interactions(req, poll_interval, timeout_sec, progress_cb)
             if "veo" in low_mid or protocol == "veo_predict" or "predictLongRunning" in official_methods:
                 return self._run_veo(req, poll_interval, timeout_sec, progress_cb)
-            if "gemini" in low_mid or "omni" in low_mid or protocol == "gemini_multimodal":
+            if "gemini" in low_mid or protocol == "gemini_multimodal":
                 return self._run_gemini_video(req, progress_cb)
             return self._run_veo(req, poll_interval, timeout_sec, progress_cb)
         if req.mode in image_modes:
@@ -122,6 +124,10 @@ class GoogleProviderAdapter(BaseProviderAdapter):
             "aspectRatio": req.aspect_ratio or "16:9",
             "durationSeconds": int(req.duration_sec or 6),
         }
+        if req.resolution:
+            res_low = str(req.resolution).strip().lower()
+            if res_low in ("720p", "1080p", "4k"):
+                parameters["resolution"] = res_low
         if req.negative_prompt:
             parameters["negativePrompt"] = req.negative_prompt
 
@@ -322,6 +328,158 @@ class GoogleProviderAdapter(BaseProviderAdapter):
                     )
         raise RuntimeError(f"Gemini Image 响应中未找到图像分片: {str(data)[:300]}")
 
+
+
+    def _run_gemini_interactions(
+        self,
+        req: GenerationRequest,
+        poll_interval: int,
+        timeout_sec: int,
+        progress_cb: Optional[Callable[[int, str], None]],
+    ) -> GenerationResult:
+        """Generate, edit, or extend video via Google Gemini Interactions API (/v1beta/interactions)."""
+        headers, params = self._build_headers_and_params()
+        base_url = provider_registry.resolve_base_url(self.variant, self.credentials).rstrip("/")
+        if (self.variant.get("endpoints") or {}).get("interactions_create"):
+            url = provider_registry.resolve_endpoint(self.variant, self.credentials, "interactions_create")
+        else:
+            url = f"{base_url}/interactions"
+
+        input_items = []
+        if req.source_video_path and req.mode in ("video_edit", "video_extend", "ref2video"):
+            vb64, vmime = read_file_as_base64(req.source_video_path)
+            input_items.append({"type": "video", "data": vb64, "mime_type": vmime})
+        for img_path in req.reference_images[:6]:
+            b64, mime = read_file_as_base64(img_path)
+            input_items.append({"type": "image", "data": b64, "mime_type": mime})
+        if req.last_frame_image:
+            lb64, lmime = read_file_as_base64(req.last_frame_image)
+            input_items.append({"type": "image", "data": lb64, "mime_type": lmime})
+
+        prompt_text = (req.prompt or "").strip() or "Generate a smooth, high quality cinematic video."
+        if input_items:
+            input_items.append({"type": "text", "text": prompt_text})
+            input_payload: Any = input_items
+        else:
+            input_payload = prompt_text
+
+        dur = max(3, min(15, int(req.duration_sec or 10)))
+        if req.mode in ("first_last_frame", "video_extend") and dur > 10:
+            dur = 10
+        ar = req.aspect_ratio if req.aspect_ratio in ("16:9", "9:16") else "16:9"
+        res_low = str(req.resolution or "720p").strip().lower()
+        if res_low not in ("360p", "720p", "1080p", "4k"):
+            res_low = "720p"
+
+        response_format: Dict[str, Any] = {
+            "type": "video",
+            "duration": f"{dur}s",
+            "aspect_ratio": ar,
+            "resolution": res_low,
+        }
+
+        payload: Dict[str, Any] = {
+            "model": req.model_id,
+            "input": input_payload,
+            "response_format": response_format,
+        }
+
+        if progress_cb:
+            progress_cb(15, "已向 Google Interactions API 提交视频任务")
+        t0 = time.time()
+        resp = requests.post(url, headers=headers, params=params, json=payload, proxies=self.proxies, timeout=240)
+        ttft_ms = int((time.time() - t0) * 1000)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Google Interactions API 请求失败 ({resp.status_code}): {resp.text[:500]}")
+
+        data = resp.json()
+        interaction_id = data.get("id") or ""
+        status = str(data.get("status") or "").lower()
+
+        start_poll = time.time()
+        poll_count = 0
+        while status in ("in_progress", "pending", "queued", "running") and interaction_id:
+            elapsed = time.time() - start_poll
+            if elapsed > timeout_sec:
+                raise TimeoutError(f"Google Interactions 任务超时 ({timeout_sec}s)")
+            poll_count += 1
+            if progress_cb:
+                progress_cb(min(88, 22 + poll_count * 6), f"Gemini Omni 视频渲染中 ({int(elapsed)}s)")
+            time.sleep(max(2, poll_interval))
+            if (self.variant.get("endpoints") or {}).get("interactions_get"):
+                poll_url = provider_registry.resolve_endpoint(
+                    self.variant, self.credentials, "interactions_get", interaction_id=interaction_id
+                )
+            else:
+                poll_url = f"{base_url}/interactions/{interaction_id}"
+            pr = requests.get(poll_url, headers=headers, params=params, proxies=self.proxies, timeout=60)
+            if pr.status_code >= 400:
+                raise RuntimeError(f"Google Interactions 轮询失败 ({pr.status_code}): {pr.text[:400]}")
+            data = pr.json()
+            status = str(data.get("status") or "").lower()
+
+        if status in ("failed", "cancelled", "canceled", "error"):
+            err = data.get("error") or data
+            raise RuntimeError(f"Google Interactions 视频生成失败: {str(err)[:400]}")
+
+        def _extract_video(obj: Dict[str, Any]) -> Optional[tuple[bytes, str]]:
+            ov = obj.get("output_video") or obj.get("outputVideo")
+            if isinstance(ov, dict):
+                if ov.get("data"):
+                    return base64.b64decode(ov["data"]), ov.get("mime_type") or ov.get("mimeType") or "video/mp4"
+                if ov.get("uri"):
+                    return _download_uri(ov["uri"])
+            def _from_items(items):
+                for out in items or []:
+                    if not isinstance(out, dict):
+                        continue
+                    if out.get("type") == "video" or str(out.get("mime_type") or out.get("mimeType") or "").startswith("video/"):
+                        if out.get("data"):
+                            return base64.b64decode(out["data"]), out.get("mime_type") or out.get("mimeType") or "video/mp4"
+                        if out.get("uri"):
+                            return _download_uri(out["uri"])
+                return None
+
+            res = _from_items(obj.get("outputs"))
+            if res:
+                return res
+            for step in obj.get("steps") or []:
+                if isinstance(step, dict):
+                    res = _from_items(step.get("content"))
+                    if res:
+                        return res
+            return None
+
+        def _download_uri(uri: str) -> tuple[bytes, str]:
+            dl_headers = dict(headers)
+            dl_headers.pop("Content-Type", None)
+            dl_url = uri
+            if params.get("key") and "key=" not in dl_url and "generativelanguage.googleapis.com" in dl_url:
+                sep = "&" if "?" in dl_url else "?"
+                dl_url = f"{dl_url}{sep}key={params['key']}"
+            c_bytes, c_mime = download_binary(dl_url, headers=dl_headers, proxies=self.proxies)
+            if c_mime == "application/octet-stream":
+                c_mime = "video/mp4"
+            return c_bytes, c_mime
+
+        extracted = _extract_video(data)
+        if not extracted:
+            raise RuntimeError(f"Google Interactions 响应中未找到视频数据: {str(data)[:400]}")
+        content_bytes, mime_type = extracted
+        usage = data.get("usage") or {}
+        return GenerationResult(
+            media_type="video",
+            content_bytes=content_bytes,
+            mime_type=mime_type,
+            endpoint_url=url,
+            http_status=resp.status_code,
+            ttft_ms=ttft_ms,
+            prompt_tokens=int(usage.get("total_input_tokens") or usage.get("input_tokens") or 0),
+            completion_tokens=int(usage.get("total_output_tokens") or usage.get("output_tokens") or 0),
+            total_tokens=int(usage.get("total_tokens") or 0),
+            response_summary=f"Gemini Interactions ({req.model_id}) completed ({len(content_bytes)} bytes)",
+            raw_metadata={"interaction_id": interaction_id},
+        )
 
     def _run_gemini_video(
         self,
