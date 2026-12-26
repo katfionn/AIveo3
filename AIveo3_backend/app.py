@@ -83,6 +83,9 @@ def create_app() -> Flask:
         return jsonify({"status": "ok", "version": "2.6.0", "time": db.utc_now_iso()})
 
     @app.route("/", methods=["GET"])
+    @app.route("/server-log", methods=["GET"])
+    @app.route("/slogs", methods=["GET"])
+    @app.route("/server_log", methods=["GET"])
     def serve_index():
         resp = send_from_directory(FRONTEND_DIR, "index.html")
         resp.headers["Cache-Control"] = "no-cache"
@@ -515,8 +518,10 @@ def create_app() -> Flask:
         prompt = raw_user_prompt
         display_prompt = raw_user_prompt
         negative_prompt = (body.get("negative_prompt") or "").strip()
-        aspect_ratio = (body.get("aspect_ratio") or "16:9").strip()
+        default_ar = "match_input" if mode in ("image_edit", "video_edit") else "16:9"
+        aspect_ratio = (body.get("aspect_ratio") or default_ar).strip()
         duration_sec = int(body.get("duration_sec") or 5)
+        resolution = (body.get("resolution") or "").strip()
         ref_media_ids = list(body.get("reference_media_ids") or [])
         source_media_id = body.get("source_media_id") or None
         last_frame_media_id = body.get("last_frame_media_id") or None
@@ -657,6 +662,8 @@ def create_app() -> Flask:
             structured.setdefault("_aspect_ratio", aspect_ratio)
             if mode in ("text2video", "img2video", "first_last_frame", "ref2video", "video_edit", "video_extend", "tvc"):
                 structured.setdefault("_duration_sec", duration_sec)
+                if resolution:
+                    structured.setdefault("_resolution", resolution)
 
             # Context memory is controlled strictly via deployment env vars
             env_ctx_cfg = session_service.get_context_summary_env_config()
@@ -673,6 +680,7 @@ def create_app() -> Flask:
                 negative_prompt=negative_prompt,
                 aspect_ratio=aspect_ratio,
                 duration_sec=duration_sec,
+                resolution=resolution,
                 reference_media_ids=ref_media_ids,
                 source_media_id=source_media_id,
                 last_frame_media_id=last_frame_media_id,
