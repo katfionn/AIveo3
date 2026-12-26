@@ -16,11 +16,11 @@
   <link rel="icon" type="image/png" href="/assets/logo.png" />
   <link rel="shortcut icon" type="image/png" href="/assets/logo.png" />
   <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/styles/obsidian-tokens.css?v=2.6.9" />
-  <link rel="preload" href="/styles/glass-theme.css?v=2.6.9" as="style" />
-  <link rel="stylesheet" href="/styles/glass-theme.css?v=2.6.9" />
-  <link rel="stylesheet" href="/styles/v250-polish.css?v=2.6.9" />
-  <link rel="stylesheet" href="/styles/v260-upgrade.css?v=2.6.9" />
+  <link rel="stylesheet" href="/styles/obsidian-tokens.css?v=2.7.0" />
+  <link rel="preload" href="/styles/glass-theme.css?v=2.7.0" as="style" />
+  <link rel="stylesheet" href="/styles/glass-theme.css?v=2.7.0" />
+  <link rel="stylesheet" href="/styles/v250-polish.css?v=2.7.0" />
+  <link rel="stylesheet" href="/styles/v260-upgrade.css?v=2.7.0" />
 </head>
 <body>
   <!-- GPU-Composited Volumetric Ray-Traced Ambient Backdrop -->
@@ -87,6 +87,7 @@
       </div>
 
       <div class="top-bar-right">
+        <button id="server-logs-back-btn" class="btn-primary btn-sm hidden" type="button">返回工作台</button>
         <div id="top-split-pill" class="split-oval-pill desktop-only">
           <button id="top-new-session-btn" class="split-pill-left" type="button">
             <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
@@ -502,6 +503,118 @@
     <div id="composer-model-grid" class="model-card-grid-2x3"></div>
   </div>
 
+    <!-- Standalone Full-Screen Server Logs View (/server-log, /slogs, /server_log) -->
+    <section id="server-logs-view" class="server-logs-fullscreen hidden" aria-label="服务日志">
+      <div class="slogs-toolbar glass-card">
+        <div class="slogs-toolbar-left">
+          <input id="slogs-search-input" type="search" class="glass-input slogs-search" placeholder="搜索提示词、错误信息、用户名或 IP..." autocomplete="off" />
+          <select id="slogs-status-filter" class="glass-input slogs-select">
+            <option value="">全部状态</option>
+            <option value="success">成功 (OK)</option>
+            <option value="error">失败 (FAIL)</option>
+          </select>
+          <select id="slogs-provider-filter" class="glass-input slogs-select">
+            <option value="">全部渠道</option>
+            <option value="google">Google</option>
+            <option value="openai">OpenAI / 兼容</option>
+            <option value="aliyun">阿里云百炼</option>
+            <option value="tencent">腾讯混元</option>
+            <option value="bytedance">火山引擎</option>
+            <option value="kuaishou">快手可灵</option>
+            <option value="minimax">MiniMax</option>
+            <option value="runway">Runway</option>
+            <option value="vidu">Vidu</option>
+            <option value="bfl">BFL Flux</option>
+            <option value="luma">Luma</option>
+            <option value="midjourney">Midjourney</option>
+          </select>
+          <button id="slogs-refresh-btn" type="button" class="btn-ghost btn-sm">刷新</button>
+        </div>
+        <div class="slogs-toolbar-right">
+          <span id="slogs-total-badge" class="pill-badge mono-num">共 0 条记录</span>
+          <div class="slogs-pager">
+            <button id="slogs-prev-btn" type="button" class="btn-ghost btn-xs">上一页</button>
+            <span id="slogs-page-info" class="mono-num slogs-page-info">第 1 / 1 页</span>
+            <button id="slogs-next-btn" type="button" class="btn-ghost btn-xs">下一页</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="slogs-split-grid">
+        <div class="slogs-list-pane glass-card">
+          <div class="slogs-table-wrap">
+            <table class="slogs-table">
+              <thead>
+                <tr>
+                  <th>时间</th>
+                  <th>状态</th>
+                  <th>模式</th>
+                  <th>模型 / 渠道</th>
+                  <th>用户 / IP</th>
+                  <th>耗时 / Token</th>
+                  <th>摘要</th>
+                </tr>
+              </thead>
+              <tbody id="slogs-tbody">
+                <tr><td colspan="7" class="slogs-empty">等待加载...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <aside class="slogs-detail-pane glass-card">
+          <div class="slogs-detail-header">
+            <div class="slogs-detail-meta mono-num" id="slogs-detail-meta">点击左侧日志查看每轮请求与响应详情</div>
+            <div class="slogs-view-tabs" role="tablist">
+              <button type="button" class="slogs-tab-btn active" data-slogs-tab="structured">结构化视图</button>
+              <button type="button" class="slogs-tab-btn" data-slogs-tab="raw">原文视图</button>
+            </div>
+          </div>
+          <div class="slogs-detail-body" id="slogs-detail-body">
+            <div class="slogs-empty">未选中日志记录</div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+  <!-- Portal Popover: Slot Click Action Bubble (素材库选取 / 本地上传) -->
+  <div id="slot-action-bubble" class="composer-popover slot-action-bubble glass-card hidden" role="menu" aria-label="选择素材来源">
+    <button type="button" id="slot-bubble-library-btn" class="slot-bubble-item" role="menuitem">
+      <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+      <span>素材库选取</span>
+    </button>
+    <button type="button" id="slot-bubble-upload-btn" class="slot-bubble-item" role="menuitem">
+      <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+      <span>本地上传</span>
+    </button>
+  </div>
+
+  <!-- Media Library Picker Modal (Same size as Template Picker Modal) -->
+  <div id="media-library-picker-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="从素材库选取">
+    <div class="glass-card modal-dialog template-modal-dialog">
+      <div class="modal-header template-modal-header">
+        <div>
+          <h3 id="media-lib-modal-title">从素材库选取</h3>
+          <p class="muted-text" id="media-lib-modal-sub">选择素材填充当前参数位</p>
+        </div>
+        <div class="media-lib-head-actions">
+          <span id="media-lib-count-badge" class="pill-badge mono-num">已选 0 / 1</span>
+          <button type="button" id="media-lib-close-btn" class="modal-close-icon-btn" aria-label="关闭素材库弹窗">
+            <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="media-lib-toolbar">
+        <input id="media-lib-search" type="search" class="glass-input" placeholder="按文件名搜索素材..." autocomplete="off" />
+      </div>
+      <div id="media-lib-grid" class="media-lib-grid"></div>
+      <div class="media-lib-footer">
+        <button type="button" id="media-lib-cancel-btn" class="btn-ghost btn-sm">取消</button>
+        <button type="button" id="media-lib-confirm-btn" class="btn-primary btn-sm" disabled>确认填入</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Portal Popover: @ Mention Asset Picker -->
   <div id="at-mention-popover" class="composer-popover at-mention-popover glass-card hidden" role="dialog" aria-label="引用素材">
     <div class="at-mention-search-wrap">
@@ -509,6 +622,20 @@
       <input id="at-mention-search" type="search" class="at-mention-search-input" placeholder="搜索素材文件名..." autocomplete="off" />
     </div>
     <div id="at-mention-body" class="at-mention-body"></div>
+  </div>
+
+  <!-- Portal Popover: @ Mention Target Slot Picker (v2.7.0) -->
+  <div id="at-slot-popover" class="composer-popover at-slot-popover glass-card hidden" role="dialog" aria-label="选择素材填充位置">
+    <div class="at-slot-header">
+      <div>
+        <div class="at-slot-title">选择要填充的参数位置</div>
+        <div class="at-slot-sub" id="at-slot-sub">点击对应槽位完成绑定，关闭或点空白处将取消本次引用</div>
+      </div>
+      <button type="button" id="at-slot-close-btn" class="modal-close-icon-btn" aria-label="取消引用">
+        <svg class="ui-ico ui-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div id="at-slot-list" class="at-slot-list"></div>
   </div>
 
   <!-- Portal Popover 1: Submode Picker Menu -->
@@ -779,15 +906,16 @@
     </div>
   </div>
 
-  <script data-cfasync="false" src="/js/icons.js?v=2.6.9"></script>
-  <script data-cfasync="false" src="/js/glass-ui.js?v=2.6.9"></script>
-  <script data-cfasync="false" src="/js/raytrace.js?v=2.6.9"></script>
-  <script data-cfasync="false" src="/js/api.js?v=2.6.9"></script>
+  <script data-cfasync="false" src="/js/icons.js?v=2.7.0"></script>
+  <script data-cfasync="false" src="/js/glass-ui.js?v=2.7.0"></script>
+  <script data-cfasync="false" src="/js/raytrace.js?v=2.7.0"></script>
+  <script data-cfasync="false" src="/js/api.js?v=2.7.0"></script>
   <script data-cfasync="false" src="/vendor/hls.min.js?v=1.5.18"></script>
-  <script data-cfasync="false" src="/js/video-player.js?v=2.6.9"></script>
-  <script data-cfasync="false" src="/js/studio.js?v=2.6.9"></script>
-  <script data-cfasync="false" src="/js/studio-v262.js?v=2.6.9"></script>
-  <script data-cfasync="false" src="/js/admin.js?v=2.6.9"></script>
-  <script data-cfasync="false" src="/js/main.js?v=2.6.9"></script>
+  <script data-cfasync="false" src="/js/video-player.js?v=2.7.0"></script>
+  <script data-cfasync="false" src="/js/studio.js?v=2.7.0"></script>
+  <script data-cfasync="false" src="/js/studio-v262.js?v=2.7.0"></script>
+  <script data-cfasync="false" src="/js/admin.js?v=2.7.0"></script>
+  <script data-cfasync="false" src="/js/server-logs.js?v=2.7.0"></script>
+  <script data-cfasync="false" src="/js/main.js?v=2.7.0"></script>
 </body>
 </html>
