@@ -209,3 +209,146 @@ def compose_media_prompt_with_text_model(
     if mode == "image_edit":
         return "基于当前图片进行细节精修与光影质感优化，保持主体特征一致"
     return "基于当前视频自然延展并优化画面细节与镜头流畅度"
+
+
+IMAGE_PROMPT_REVERSE_SYSTEM_PROMPT = (
+    "你是一名顶级的视觉提示词反推与图像创作专家。用户正在使用「文生图」模型，并提供了一张或多张参考图以及创作意图。"
+    "由于文生图模型本身不直接接收图片输入，请你仔细观察参考图的每一个视觉细节，结合用户的文字要求，反推并合成一段极其详尽、可直接用于文生图模型的高质量提示词：\n"
+    "1. 【字数与详尽度】输出正文长度严格控制在 200~1000 字之间，越详细越好，务必涵盖：主体特征（外貌/神态/姿态/服饰/材质）、构图与景别（机位/焦段/视角/景深）、光影与色调（主光源方向/色温/对比度/氛围）、背景与环境细节、画风与质感（写实摄影/电影感/插画/材质纹理）。\n"
+    "2. 【多图顺序与用户指令融合】如果提供了多张参考图，严格按照输入顺序（第1张图、第2张图……）融合用户指定的人物、服饰、物品或场景替换要求。\n"
+    "3. 只输出最终可直接用于文生图模型的提示词正文，不要输出任何开场白、解释、分点标题或 Markdown 标记。"
+)
+
+_VISION_MODEL_HINTS = (
+    "gemini-", "gpt-4o", "gpt-4.1", "gpt-5", "o3", "o4",
+    "qwen-vl", "qwen2-vl", "qwen2.5-vl", "qwen3-vl", "qwen-omni",
+    "claude-3", "claude-4", "claude-sonnet", "claude-opus", "glm-4v", "doubao-vision", "hunyuan-vision",
+)
+
+
+def get_priority_vision_text_model() -> Optional[Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]]:
+    """Select the highest-priority enabled text_chat model that supports image input (VLM), falling back to priority text model."""
+    accounts = db.list_provider_accounts(include_secrets=True)
+    candidates = provider_registry.filter_models_for_accounts(accounts, capability="text_chat")
+    if not candidates:
+        return None
+    acc_map = {a["id"]: a for a in accounts}
+
+    def _is_vision(m: Dict[str, Any]) -> bool:
+        in_mods = [str(x).lower() for x in (m.get("input_modalities") or [])]
+        if "image" in in_mods:
+            return True
+        low = str(m.get("model_id") or "").lower()
+        return any(h in low for h in _VISION_MODEL_HINTS)
+
+    vision_candidates = [m for m in candidates if _is_vision(m)]
+    pool = vision_candidates if vision_candidates else candidates
+    pool.sort(
+        key=lambda m: (
+            int(m.get("priority", 100)),
+            0 if (acc_map.get(m["account_id"], {}).get("extra_config") or {}).get("is_default") else 1,
+            m["account_id"],
+            m["model_id"],
+        )
+    )
+    picked = pool[0]
+    acc = db.get_provider_account(picked["account_id"], include_secrets=True)
+    if not acc or not acc.get("is_enabled"):
+        return None
+    variant = provider_registry.get_variant(acc["variant_id"])
+    if not variant:
+        return None
+    model_meta = provider_registry.get_model_meta_for_account(acc, picked["model_id"])
+    if not model_meta:
+        return None
+    return acc, variant, model_meta
+
+
+def reverse_engineer_image_prompt(
+    *,
+    image_paths: List[str],
+    user_prompt: str,
+    session_id: str,
+    user: Optional[Dict[str, Any]] = None,
+    client_ip: str = "127.0.0.1",
+) -> str:
+    """Use a vision-capable text LLM to reverse-engineer a detailed 200-1000 char prompt from reference image(s) for text2image."""
+    cleaned = (user_prompt or "").strip()
+    if not image_paths:
+        return cleaned
+    picked = get_priority_vision_text_model()
+    if not picked:
+        return cleaned
+
+    account, variant, model_meta = picked
+    user_msg = (
+        f"[参考图数量]: 共 {len(image_paths[:4])} 张（按上传/引用顺序排列）\n"
+        f"[用户创作指令]: {cleaned or '请完整还原参考图的视觉细节并高质量重绘'}\n\n"
+        "请仔细分析上述参考图并融合用户指令，直接输出 200~1000 字的详尽文生图提示词正文："
+    )
+    chat_messages = [
+        {"role": "system", "content": IMAGE_PROMPT_REVERSE_SYSTEM_PROMPT},
+        {"role": "user", "content": user_msg},
+    ]
+
+    t0 = time.time()
+    endpoint_url = ""
+    try:
+        adapter = create_adapter(variant, account["credentials"])
+        req = GenerationRequest(
+            mode="text_chat",
+            model_id=model_meta["id"],
+            prompt=user_msg,
+            reference_images=list(image_paths[:4]),
+            extra_params={"chat_messages": chat_messages, "temperature": 0.4, "max_tokens": 1200},
+        )
+        res = adapter.generate(req, model_meta, poll_interval=2, timeout_sec=90)
+        endpoint_url = res.endpoint_url
+        reversed_prompt = (res.text_content or "").strip()
+        latency_ms = int((time.time() - t0) * 1000)
+
+        telemetry.record_api_log(
+            client_ip=client_ip,
+            user_id=(user or {}).get("id"),
+            username=(user or {}).get("username"),
+            session_id=session_id,
+            mode="image_prompt_reverse",
+            provider=variant["vendor"],
+            variant_id=variant["id"],
+            account_name=account["name"],
+            model_id=model_meta["id"],
+            endpoint_url=endpoint_url,
+            request_summary=f"[text2image_ref_reverse] refs={len(image_paths[:4])} {cleaned[:260]}",
+            response_summary=reversed_prompt[:260],
+            http_status=res.http_status,
+            status="success",
+            latency_ms=latency_ms,
+            ttft_ms=res.ttft_ms or latency_ms,
+            prompt_tokens=res.prompt_tokens,
+            completion_tokens=res.completion_tokens,
+            total_tokens=res.total_tokens,
+            estimated_cost_usd=float(model_meta.get("estimated_cost_usd", 0.0)),
+        )
+        if reversed_prompt:
+            return reversed_prompt
+    except Exception as exc:
+        latency_ms = int((time.time() - t0) * 1000)
+        telemetry.record_api_log(
+            client_ip=client_ip,
+            user_id=(user or {}).get("id"),
+            username=(user or {}).get("username"),
+            session_id=session_id,
+            mode="image_prompt_reverse",
+            provider=variant["vendor"],
+            variant_id=variant["id"],
+            account_name=account["name"],
+            model_id=model_meta["id"],
+            endpoint_url=endpoint_url,
+            request_summary=f"[text2image_ref_reverse] {cleaned[:260]}",
+            response_summary="",
+            http_status=500,
+            status="error",
+            latency_ms=latency_ms,
+            error_detail=str(exc)[:300],
+        )
+    return cleaned

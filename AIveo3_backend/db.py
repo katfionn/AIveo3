@@ -86,6 +86,9 @@ def _run_schema_migrations(conn: sqlite3.Connection) -> None:
     _ensure_column(conn, "media_assets", "hls_status", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "generation_tasks", "result_text", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(conn, "session_messages", "assistant_text", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "media_assets", "sha1", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "api_logs", "request_payload_json", "TEXT NOT NULL DEFAULT '{}'")
+    _ensure_column(conn, "api_logs", "response_payload_json", "TEXT NOT NULL DEFAULT '{}'")
 
 
 def init_db() -> None:

@@ -1,3 +1,4 @@
+import hashlib
 """Media asset persistence, static WebP thumbnails, WebDAV offloading, and 512 Kbps HLS fMP4 streaming."""
 
 import os
@@ -210,6 +211,30 @@ def save_media_bytes(
     asset_source: 'generated' (AI output) | 'attachment' (user uploaded file, stored uncompressed).
     """
     dirs = _data_dirs()
+    safe_source = "attachment" if asset_source == "attachment" else "generated"
+    sha1_hex = hashlib.sha1(content).hexdigest()
+
+    # SHA-1 deduplication for uploaded local attachments: reuse existing asset & preserve its original created_at
+    if safe_source == "attachment":
+        with db.db_session() as conn:
+            dup_row = conn.execute(
+                """
+                SELECT * FROM media_assets
+                WHERE user_id = ? AND sha1 = ? AND media_type = ?
+                ORDER BY created_at ASC LIMIT 1
+                """,
+                (user_id, sha1_hex, media_type),
+            ).fetchone()
+        if dup_row:
+            dup_dict = dict(dup_row)
+            local_ok = bool(dup_dict.get("local_path") and os.path.exists(dup_dict["local_path"]))
+            webdav_ok = bool(dup_dict.get("storage_type") == "webdav" and dup_dict.get("webdav_path"))
+            if local_ok or webdav_ok:
+                formatted = format_media_record(dup_dict)
+                if formatted:
+                    formatted["deduplicated"] = True
+                    return formatted
+
     media_id = str(uuid.uuid4())
     if not ext:
         ext = {
@@ -224,7 +249,6 @@ def save_media_bytes(
     if not ext.startswith("."):
         ext = "." + ext
 
-    safe_source = "attachment" if asset_source == "attachment" else "generated"
     filename = f"{media_id}{ext}"
     local_path = os.path.join(dirs["media"], filename)
     with open(local_path, "wb") as f:
@@ -285,8 +309,8 @@ def save_media_bytes(
             """
             INSERT INTO media_assets (
                 id, user_id, session_id, media_type, asset_source, filename, mime_type, size_bytes,
-                local_path, thumb_path, storage_type, webdav_path, width, height, duration_sec, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                local_path, thumb_path, storage_type, webdav_path, width, height, duration_sec, sha1, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 media_id,
@@ -304,6 +328,7 @@ def save_media_bytes(
                 width,
                 height,
                 duration_sec,
+                sha1_hex,
                 now,
             ),
         )
