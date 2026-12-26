@@ -852,9 +852,9 @@ def test_v260_attachment_source_pagination_and_general_settings(client):
     """Verify attachment uncompressed upload, 15/page server pagination, and general decode mode setting."""
     admin_hdr = _login(client)
 
-    # Upload 17 attachments to verify 15/page server pagination and asset_source='attachment'
-    png_bytes = _make_png_bytes(128, 128)
+    # Upload 17 distinct attachments to verify 15/page server pagination and asset_source='attachment'
     for i in range(17):
+        png_bytes = _make_png_bytes(100 + i, 100 + i)
         up = client.post(
             "/api/media/upload",
             headers=admin_hdr,
@@ -1199,8 +1199,8 @@ def test_v266_multi_ref_images_and_mentioned_media_keys_and_admin_single_model_a
 
     # Upload 3 images: 2 as reference_media_ids + 1 as @-mentioned (using media_id/ref_tag keys)
     m1 = client.post("/api/media/upload", headers=admin_hdr, data={"file": (io.BytesIO(_make_png_bytes(40, 40)), "ref1.png")}, content_type="multipart/form-data").get_json()["media"]
-    m2 = client.post("/api/media/upload", headers=admin_hdr, data={"file": (io.BytesIO(_make_png_bytes(40, 40)), "ref2.png")}, content_type="multipart/form-data").get_json()["media"]
-    m3 = client.post("/api/media/upload", headers=admin_hdr, data={"file": (io.BytesIO(_make_png_bytes(40, 40)), "at3.png")}, content_type="multipart/form-data").get_json()["media"]
+    m2 = client.post("/api/media/upload", headers=admin_hdr, data={"file": (io.BytesIO(_make_png_bytes(41, 41)), "ref2.png")}, content_type="multipart/form-data").get_json()["media"]
+    m3 = client.post("/api/media/upload", headers=admin_hdr, data={"file": (io.BytesIO(_make_png_bytes(42, 42)), "at3.png")}, content_type="multipart/form-data").get_json()["media"]
 
     seen_refs = []
 
@@ -1348,31 +1348,34 @@ def test_v269_official_meta_priority_multimodal_and_suffix_rules():
     openrouter_v = provider_registry.get_variant("openai_compatible")
     aliyun_v = provider_registry.get_variant("aliyun_bailian_cn")
 
-    # 1. gemini-omni-1.2-flash on Google (even without output_modalities in /v1beta/models)
+    # 1. gemini-omni-1.2-flash on Google: official Interactions API video-only model (NO text2image!)
     g_omni = model_capabilities.resolve_model_capabilities(
         google_v,
         "gemini-omni-1.2-flash",
         raw_api_meta={
             "name": "models/gemini-omni-1.2-flash",
             "displayName": "Gemini Omni 1.2 Flash",
-            "supportedGenerationMethods": ["generateContent", "bidiGenerateContent"],
+            "supportedGenerationMethods": ["interactions"],
             "inputTokenLimit": 1048576,
         },
     )
-    assert g_omni["media_type"] == "multimodal"
-    assert g_omni["protocol"] == "gemini_multimodal"
-    for cap in ("text2video", "img2video", "video_edit", "text2image", "ref2image", "image_edit", "text_chat"):
+    assert g_omni["media_type"] == "video"
+    assert g_omni["protocol"] == "gemini_interactions"
+    for cap in ("text2video", "img2video", "first_last_frame", "ref2video", "video_edit", "video_extend"):
         assert cap in g_omni["capabilities"], f"missing {cap} on Google gemini-omni-1.2-flash"
-    assert "generateContent" in g_omni["official_meta"]["supported_methods"]
+    for forbidden in ("text2image", "ref2image", "image_edit"):
+        assert forbidden not in g_omni["capabilities"], f"unexpected {forbidden} on gemini-omni-1.2-flash"
+    assert g_omni["resolutions"] == ["360p", "720p", "1080p", "4k"]
+    assert g_omni["aspect_ratios"] == ["16:9", "9:16"]
     assert g_omni["metadata_source"] == "official_api+curated"
 
-    # 2. google/gemini-omni-1.2-flash on OpenRouter (full architecture modalities)
+    # 2. Full multimodal model on OpenRouter (architecture output_modalities drives multimodal)
     or_omni = model_capabilities.resolve_model_capabilities(
         openrouter_v,
-        "google/gemini-omni-1.2-flash",
+        "google/gemini-3-multimodal-preview",
         raw_api_meta={
-            "id": "google/gemini-omni-1.2-flash",
-            "name": "Google: Gemini Omni 1.2 Flash",
+            "id": "google/gemini-3-multimodal-preview",
+            "name": "Google: Gemini 3 Multimodal Preview",
             "architecture": {
                 "modality": "text+image+audio+video->text+image+audio+video",
                 "input_modalities": ["text", "image", "audio", "video"],
@@ -1552,7 +1555,8 @@ def test_v269_sync_persists_official_meta_and_preserves_custom_models(client):
     assert ro_res.status_code == 200
     ro_model = ro_res.get_json()["model"]
     assert ro_model["name"] == "Omni Flash 别名"
-    assert ro_model["media_type"] == "multimodal"
+    assert ro_model["media_type"] == "video"
+    assert "text2image" not in ro_model["capabilities"]
     assert "text2video" in ro_model["capabilities"]
 
 
@@ -1599,15 +1603,379 @@ def test_v269_multimodal_adapter_mode_first_routing_and_openrouter_chat_image():
         assert called_url.endswith("/chat/completions")
         assert called_json["modalities"] == ["image", "text"]
 
-    # 2. Google adapter mode-first routing for gemini-omni-1.2-flash (chat / image / video)
+    # 2. Google adapter mode-first routing: gemini-omni-1.2-flash -> Interactions API; generic multimodal -> chat/image/video
     g_variant = provider_registry.get_variant("google_gemini_api")
     g_adapter = GoogleProviderAdapter(g_variant, {"api_key": "g-test-key"})
-    g_meta = {"protocol": "gemini_multimodal", "media_type": "multimodal"}
+    g_omni_meta = {"protocol": "gemini_interactions", "media_type": "video"}
+    g_mm_meta = {"protocol": "gemini_multimodal", "media_type": "multimodal"}
 
-    with patch.object(g_adapter, "_run_gemini_chat", return_value="CHAT_OK") as m_chat,          patch.object(g_adapter, "_run_gemini_image", return_value="IMG_OK") as m_img,          patch.object(g_adapter, "_run_gemini_video", return_value="VID_OK") as m_vid:
-        assert g_adapter.generate(GenerationRequest(mode="text_chat", model_id="gemini-omni-1.2-flash", prompt="hi"), g_meta) == "CHAT_OK"
-        assert g_adapter.generate(GenerationRequest(mode="text2image", model_id="gemini-omni-1.2-flash", prompt="cat"), g_meta) == "IMG_OK"
-        assert g_adapter.generate(GenerationRequest(mode="text2video", model_id="gemini-omni-1.2-flash", prompt="dog"), g_meta) == "VID_OK"
+    with patch.object(g_adapter, "_run_gemini_interactions", return_value="INTERACTIONS_OK") as m_inter, \
+         patch.object(g_adapter, "_run_gemini_chat", return_value="CHAT_OK") as m_chat, \
+         patch.object(g_adapter, "_run_gemini_image", return_value="IMG_OK") as m_img, \
+         patch.object(g_adapter, "_run_veo", return_value="VID_OK") as m_vid:
+        assert g_adapter.generate(GenerationRequest(mode="text2video", model_id="gemini-omni-1.2-flash", prompt="dog"), g_omni_meta) == "INTERACTIONS_OK"
+        assert g_adapter.generate(GenerationRequest(mode="text_chat", model_id="gemini-3-pro", prompt="hi"), g_mm_meta) == "CHAT_OK"
+        assert g_adapter.generate(GenerationRequest(mode="text2image", model_id="gemini-3-pro", prompt="cat"), g_mm_meta) == "IMG_OK"
+        assert g_adapter.generate(GenerationRequest(mode="text2video", model_id="veo-3.1-generate-preview", prompt="dog"), g_mm_meta) == "VID_OK"
+        assert m_inter.call_count == 1
         assert m_chat.call_count == 1
         assert m_img.call_count == 1
         assert m_vid.call_count == 1
+
+
+
+def test_v270_all_provider_variants_endpoints_complete():
+    """Verify every variant in providers.json defines all endpoints required by its adapter (e.g. tencent_hunyuan_compat)."""
+    import provider_registry
+    from adapters import create_adapter
+    from adapters.openai_adapter import OpenAIProviderAdapter
+    from adapters.google_adapter import GoogleProviderAdapter
+    from adapters.aliyun_adapter import AliyunBailianAdapter
+
+    cfg = provider_registry.load_providers_config()
+    for p in cfg["providers"]:
+        for raw_v in p.get("variants") or []:
+            v = provider_registry.get_variant(raw_v["id"])
+            creds = {"api_key": "test-key", "custom_base_url": v.get("base_url") or "https://example.com/v1", "location": "us-central1", "project_id": "demo-proj"}
+            adapter = create_adapter(v, creds)
+            if isinstance(adapter, OpenAIProviderAdapter):
+                for ep in ("models_list", "image_generate", "image_edit", "video_generate", "video_poll", "video_content"):
+                    url = provider_registry.resolve_endpoint(v, creds, ep, id="task-1", task_id="task-1", model="test-model", deployment="dep-1")
+                    assert url, f"{v['id']} failed to resolve {ep}"
+            elif isinstance(adapter, GoogleProviderAdapter):
+                for ep in ("models_list", "image_generate_gemini", "image_generate_imagen", "video_generate", "video_poll", "interactions_create", "interactions_get"):
+                    url = provider_registry.resolve_endpoint(v, creds, ep, id="inter-1", model="gemini-omni-1.2-flash", operation_name="operations/1", interaction_id="inter-1")
+                    assert url, f"{v['id']} failed to resolve {ep}"
+            elif isinstance(adapter, AliyunBailianAdapter):
+                for ep in ("video_text2video", "video_img2video", "video_kf2v", "video_edit", "image_generate", "image_edit", "task_poll"):
+                    url = provider_registry.resolve_endpoint(v, creds, ep, id="task-1", task_id="task-1")
+                    assert url, f"{v['id']} failed to resolve {ep}"
+
+
+def test_v270_google_interactions_api_and_veo_resolution(tmp_path):
+    """Verify gemini-omni-1.2-flash uses /v1beta/interactions with resolution/duration/aspect_ratio."""
+    from unittest.mock import MagicMock, patch
+    import base64
+    import provider_registry
+    from adapters.base import GenerationRequest
+    from adapters.google_adapter import GoogleProviderAdapter
+
+    g_variant = provider_registry.get_variant("google_gemini_api")
+    g_adapter = GoogleProviderAdapter(g_variant, {"api_key": "g-test-key"})
+
+    fake_mp4 = b"\x00\x00\x00\x18ftypmp42"
+    b64_mp4 = base64.b64encode(fake_mp4).decode("ascii")
+
+    create_resp = MagicMock(status_code=200)
+    create_resp.json.return_value = {"id": "inter-123", "status": "in_progress"}
+
+    poll_resp = MagicMock(status_code=200)
+    poll_resp.json.return_value = {
+        "id": "inter-123",
+        "status": "completed",
+        "outputs": [{"type": "video", "mime_type": "video/mp4", "data": b64_mp4}],
+    }
+
+    with patch("adapters.google_adapter.requests.post", return_value=create_resp) as m_post, \
+         patch("adapters.google_adapter.requests.get", return_value=poll_resp) as m_get:
+        res = g_adapter.generate(
+            GenerationRequest(
+                mode="text2video",
+                model_id="gemini-omni-1.2-flash",
+                prompt="cyberpunk neon rain street",
+                duration_sec=10,
+                aspect_ratio="9:16",
+                resolution="1080p",
+            ),
+            {"protocol": "gemini_interactions", "media_type": "video"},
+            poll_interval=0,
+        )
+        assert res.media_type == "video"
+        assert res.content_bytes == fake_mp4
+        post_url = m_post.call_args[0][0]
+        post_body = m_post.call_args[1]["json"]
+        assert "/v1beta/interactions" in post_url
+        assert post_body["model"] == "gemini-omni-1.2-flash"
+        assert post_body["response_format"]["type"] == "video"
+        assert post_body["response_format"]["duration"] == "10s"
+        assert post_body["response_format"]["aspect_ratio"] == "9:16"
+        assert post_body["response_format"]["resolution"] == "1080p"
+        assert "/v1beta/interactions/inter-123" in m_get.call_args[0][0]
+
+
+def test_v270_aliyun_first_last_frame_and_model_sync(tmp_path):
+    """Verify Aliyun first_last_frame sends first_frame_url + last_frame_url + normalized data URI + resolution, and sync merges Wan video models."""
+    from unittest.mock import MagicMock, patch
+    from PIL import Image
+    import provider_registry
+    from adapters.base import GenerationRequest
+    from adapters.aliyun_adapter import AliyunBailianAdapter
+
+    img1 = tmp_path / "start.webp"
+    img2 = tmp_path / "end.png"
+    Image.new("RGB", (640, 360), (255, 0, 0)).save(img1, format="WEBP")
+    Image.new("RGBA", (640, 360), (0, 255, 0, 128)).save(img2, format="PNG")
+
+    variant = provider_registry.get_variant("aliyun_bailian_cn")
+    adapter = AliyunBailianAdapter(variant, {"api_key": "sk-aliyun-test"})
+
+    submit_resp = MagicMock(status_code=200)
+    submit_resp.json.return_value = {"output": {"task_id": "ali-task-99"}}
+    poll_resp = MagicMock(status_code=200)
+    poll_resp.json.return_value = {"output": {"task_status": "SUCCEEDED", "video_url": "https://cdn.example.com/out.mp4"}}
+
+    dl_resp = MagicMock(status_code=200, content=b"MP4DATA", headers={"Content-Type": "video/mp4"})
+    with patch("adapters.aliyun_adapter.requests.post", return_value=submit_resp) as m_post, patch("adapters.aliyun_adapter.requests.get", side_effect=[poll_resp, dl_resp]):
+        res = adapter.generate(
+            GenerationRequest(
+                mode="first_last_frame",
+                model_id="wan2.2-kf2v-flash",
+                prompt="smooth transition",
+                reference_images=[str(img1)],
+                last_frame_image=str(img2),
+                resolution="720p",
+                duration_sec=5,
+            ),
+            {"protocol": "dashscope_video", "media_type": "video"},
+            poll_interval=0,
+        )
+        assert res.media_type == "video"
+        assert res.content_bytes == b"MP4DATA"
+        post_url = m_post.call_args[0][0]
+        post_body = m_post.call_args[1]["json"]
+        assert "image2video/video-synthesis" in post_url
+        assert post_body["input"]["first_frame_url"].startswith(("data:image/png;base64,", "data:image/jpeg;base64,"))
+        assert post_body["input"]["last_frame_url"].startswith(("data:image/png;base64,", "data:image/jpeg;base64,"))
+        assert "img_url" not in post_body["input"]
+        assert post_body["parameters"]["resolution"] == "720P"
+
+    # Aliyun sync should merge official Wan video/image models even when /compatible-mode/v1/models only returns chat models
+    fake_models_resp = MagicMock(status_code=200)
+    fake_models_resp.json.return_value = {"data": [{"id": "qwen-plus"}, {"id": "qwen-max"}]}
+    with patch("provider_registry.requests.get", return_value=fake_models_resp):
+        live = provider_registry.fetch_live_models_from_api(variant, {"api_key": "sk-test"})
+        assert live["ok"] is True
+        ids = {m["id"] for m in live["models"]}
+        assert "qwen-plus" in ids
+        assert "wan3.0-video" in ids
+        assert "wan2.2-kf2v-flash" in ids
+
+
+def test_v270_gpt_image_ratios_and_edit_match_input(tmp_path):
+    """Verify GPT Image exposes full aspect ratios and image_edit/video_edit match_input probes dimensions."""
+    from PIL import Image
+    import model_capabilities
+    import provider_registry
+    from adapters.base import probe_media_dimensions, match_closest_aspect_ratio
+
+    oai_v = provider_registry.get_variant("openai_official")
+    gpt_img = model_capabilities.resolve_model_capabilities(oai_v, "gpt-image-2.5")
+    for r in ("1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9"):
+        assert r in gpt_img["aspect_ratios"], f"missing {r} on gpt-image-2.5"
+
+    portrait = tmp_path / "portrait.png"
+    Image.new("RGB", (720, 1280), (10, 20, 30)).save(portrait)
+    w, h = probe_media_dimensions(str(portrait))
+    assert (w, h) == (720, 1280)
+    assert match_closest_aspect_ratio(w, h, ["16:9", "9:16", "1:1"]) == "9:16"
+
+
+def test_v270_text2image_reference_image_reverse_prompt(tmp_path):
+    """Verify text2image with reference image calls reverse_engineer_image_prompt with VLM."""
+    from unittest.mock import MagicMock, patch
+    from PIL import Image
+    from services import context_router
+
+    ref_img = tmp_path / "ref.png"
+    Image.new("RGB", (300, 300), (100, 150, 200)).save(ref_img)
+
+    detailed_prompt = "一位身穿米白色亚麻风衣的年轻女性站在柔和晨光洒落的法式街角咖啡馆前，采用85mm人像定焦镜头浅景深构图，暖金色侧逆光勾勒发丝轮廓与柔和面部明暗过渡，背景虚化呈现复古木质门廊与绿植盆栽，胶片摄影质感细腻自然。" * 2
+    assert 200 <= len(detailed_prompt) <= 1000
+
+    fake_res = MagicMock(
+        text_content=detailed_prompt,
+        endpoint_url="https://api.openai.com/v1/chat/completions",
+        http_status=200,
+        ttft_ms=100,
+        prompt_tokens=10,
+        completion_tokens=200,
+        total_tokens=210,
+    )
+    fake_account = {"id": "acc1", "name": "OpenAI", "variant_id": "openai_official", "credentials": {"api_key": "sk-test"}}
+    fake_variant = {"id": "openai_official", "vendor": "openai"}
+    fake_meta = {"id": "gpt-4o", "estimated_cost_usd": 0.01}
+
+    with patch.object(context_router, "get_priority_vision_text_model", return_value=(fake_account, fake_variant, fake_meta)), \
+         patch.object(context_router, "create_adapter") as m_create, \
+         patch.object(context_router.telemetry, "record_api_log"):
+        m_adapter = m_create.return_value
+        m_adapter.generate.return_value = fake_res
+        out = context_router.reverse_engineer_image_prompt(
+            image_paths=[str(ref_img)],
+            user_prompt="换成雨夜霓虹背景",
+            session_id="sess-1",
+        )
+        assert len(out) >= 200
+        req_passed = m_adapter.generate.call_args[0][0]
+        assert req_passed.mode == "text_chat"
+        assert req_passed.reference_images == [str(ref_img)]
+
+
+def test_v270_sha1_deduplication_and_server_logs_routes(client):
+    """Verify SHA-1 deduplication preserves original created_at and /server-log, /slogs, /server_log serve SPA + structured/raw logs."""
+    admin_hdr = _login(client)
+    raw_png = _make_png_bytes(88, 88)
+
+    r1 = client.post(
+        "/api/media/upload",
+        headers=admin_hdr,
+        data={"file": (io.BytesIO(raw_png), "first_upload.png")},
+        content_type="multipart/form-data",
+    )
+    assert r1.status_code == 201
+    m1 = r1.get_json()["media"]
+    assert not m1.get("deduplicated")
+
+    time.sleep(0.05)
+    r2 = client.post(
+        "/api/media/upload",
+        headers=admin_hdr,
+        data={"file": (io.BytesIO(raw_png), "renamed_duplicate.png")},
+        content_type="multipart/form-data",
+    )
+    assert r2.status_code == 201
+    m2 = r2.get_json()["media"]
+    assert m2["deduplicated"] is True
+    assert m2["id"] == m1["id"]
+    assert m2["created_at"] == m1["created_at"]
+
+    # Standalone server-log SPA routes
+    for path in ("/server-log", "/slogs", "/server_log"):
+        resp = client.get(path)
+        assert resp.status_code == 200
+        assert b"<!DOCTYPE html>" in resp.data or b"<html" in resp.data
+
+    # Structured + raw log payload redaction
+    from services import telemetry
+    telemetry.record_api_log(
+        client_ip="10.0.0.8",
+        user_id="u1",
+        username="admin",
+        mode="text2video",
+        provider="google",
+        variant_id="google_gemini_api",
+        account_name="Google Main",
+        model_id="gemini-omni-1.2-flash",
+        endpoint_url="https://generativelanguage.googleapis.com/v1beta/interactions",
+        request_summary="neon street",
+        response_summary="completed",
+        http_status=200,
+        status="success",
+        latency_ms=1234,
+        request_payload={"prompt": "neon street", "resolution": "1080p", "api_key": "SUPER-SECRET"},
+        response_payload={"status": "completed", "video_id": "v1"},
+    )
+    logs_res = client.get("/api/admin/logs?page=1&page_size=10", headers=admin_hdr)
+    assert logs_res.status_code == 200
+    items = logs_res.get_json()["items"]
+    assert items
+    top = items[0]
+    assert top["request_payload"]["resolution"] == "1080p"
+    assert top["request_payload"]["api_key"] == "***REDACTED***"
+    assert "SUPER-SECRET" not in top["request_raw"]
+    assert top["response_payload"]["status"] == "completed"
+    assert '"video_id": "v1"' in top["response_raw"]
+
+
+def test_aliyun_maas_three_url_forms_and_billing_plans():
+    """Verify Aliyun MaaS accepts bare host, /compatible-mode/v1, and /api/v1 interchangeably, and all variants carry billing metadata."""
+    import provider_registry
+    import model_capabilities
+    v_maas = provider_registry.get_variant("aliyun_bailian_maas")
+    assert v_maas is not None
+    expected = "https://llm-84j9vaij4m7i7yxk.cn-beijing.maas.aliyuncs.com/api/v1"
+    for raw in (
+        "llm-84j9vaij4m7i7yxk.cn-beijing.maas.aliyuncs.com",
+        "https://llm-84j9vaij4m7i7yxk.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+        "https://llm-84j9vaij4m7i7yxk.cn-beijing.maas.aliyuncs.com/api/v1",
+    ):
+        resolved = provider_registry.resolve_base_url(v_maas, {"maas_host": raw, "api_key": "sk-test"})
+        assert resolved == expected, f"Failed for {raw}: got {resolved}"
+
+    # Verify all variants have billing_mode & billing_label
+    cfg = provider_registry.load_providers_config(force_reload=True)
+    for p in cfg["providers"]:
+        for v in p["variants"]:
+            assert v.get("billing_mode") in ("pay_as_you_go", "maas_dedicated", "subscription", "relay"), v["id"]
+            assert v.get("billing_label"), v["id"]
+
+    # Verify newly observed live models classify accurately
+    for mid, exp_type in [
+        ("qwen-image-3.0-pro", "image"),
+        ("wan2.7-image-pro", "image"),
+        ("z-image-turbo", "image"),
+        ("MiniMax-M4", "text"),
+        ("MiniMax-M4-Highspeed", "text"),
+        ("qwen4-max", "text"),
+        ("deepseek-v4.1-flash-1214", "text"),
+        ("glm-5.4", "text"),
+        ("kimi-k3.1-pro", "text"),
+    ]:
+        meta = model_capabilities.resolve_model_capabilities(v_maas, mid)
+        assert meta["media_type"] == exp_type, f"{mid}: expected {exp_type}, got {meta['media_type']}"
+
+
+def test_dec2026_models_and_world3d_exclusion():
+    import model_capabilities as mc
+    import provider_registry
+
+    tc_var = provider_registry.get_variant("tencent_tokenhub")
+    assert tc_var is not None
+    assert tc_var["base_url"] == "https://tokenhub.tencentmaas.com/v1"
+
+    # 3D and world models must be excluded from image/video pickers
+    for wm in ("hy-3d-v3.1", "hy-world2", "tripo-3d-v3.1", "genie-4"):
+        p = mc.resolve_model_capabilities(tc_var, wm)
+        assert p["capabilities"] == [], f"{wm} should have empty capabilities"
+        assert p["recommended_media"] is False
+
+    # Tencent TokenHub native models
+    p_hy_txt = mc.resolve_model_capabilities(tc_var, "hy4-flash")
+    assert p_hy_txt["media_type"] == "text" and "text_chat" in p_hy_txt["capabilities"]
+
+    p_hy_img = mc.resolve_model_capabilities(tc_var, "hy-image-v3.5")
+    assert p_hy_img["media_type"] == "image"
+    assert p_hy_img["protocol"] == "tencent_hy_image"
+    assert {"text2image", "ref2image", "image_edit"}.issubset(set(p_hy_img["capabilities"]))
+
+    p_hy_vid = mc.resolve_model_capabilities(tc_var, "hy-video-v1.5")
+    assert p_hy_vid["media_type"] == "video"
+    assert p_hy_vid["protocol"] == "tencent_hy_video"
+    assert p_hy_vid["capabilities"] == ["text2video", "img2video"]
+    assert p_hy_vid["durations"] == [5] and p_hy_vid["resolutions"] == ["720p"]
+
+    # MiniMax H3 Image & V2 Video
+    mm_var = provider_registry.get_variant("minimax_intl")
+    p_mm_img = mc.resolve_model_capabilities(mm_var, "MiniMax-H3-Image-Highspeed")
+    assert p_mm_img["media_type"] == "image" and p_mm_img["protocol"] == "minimax_h3_image"
+    assert {"text2image", "ref2image", "image_edit"}.issubset(set(p_mm_img["capabilities"]))
+
+    p_mm_vid = mc.resolve_model_capabilities(mm_var, "MiniMax-H3-Lite")
+    assert p_mm_vid["media_type"] == "video" and p_mm_vid["protocol"] == "minimax_h3_video"
+    assert {"text2video", "img2video", "first_last_frame", "ref2video"}.issubset(set(p_mm_vid["capabilities"]))
+
+    # Aliyun Qwen-Image 3.0 unified edit support
+    ali_var = provider_registry.get_variant("aliyun_bailian_maas")
+    p_qi = mc.resolve_model_capabilities(ali_var, "qwen-image-3.0")
+    assert {"text2image", "ref2image", "image_edit"}.issubset(set(p_qi["capabilities"]))
+
+
+def test_adapters_routing_tencent_minimax_aliyun():
+    import provider_registry
+    from adapters import create_adapter
+    from adapters.multivendor_adapter import TencentTokenHubAdapter, MiniMaxHailuoAdapter
+    from adapters.aliyun_adapter import AliyunBailianAdapter
+
+    assert isinstance(create_adapter(provider_registry.get_variant("tencent_tokenhub"), {"api_key": "k"}), TencentTokenHubAdapter)
+    assert isinstance(create_adapter(provider_registry.get_variant("minimax_intl"), {"api_key": "k"}), MiniMaxHailuoAdapter)
+    assert isinstance(create_adapter(provider_registry.get_variant("aliyun_bailian_maas"), {"api_key": "k"}), AliyunBailianAdapter)
