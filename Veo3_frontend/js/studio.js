@@ -335,6 +335,7 @@
     // Consolidated settings state (preserved across mode switches)
     aspectRatio: "16:9",
     durationSec: 5,
+    resolution: "",
     negativePrompt: "",
     marketId: "us_na",
     // Template state
@@ -349,6 +350,7 @@
     mentionOpen: false,
     mentionStartIdx: -1,
     mentionQuery: "",
+    pendingMentionSlot: null,
     // Dual-mode canvas edit state
     compositeInpaintActive: false,
     // Dynamic capability gating (capabilities that have >=1 enabled model)
@@ -485,6 +487,8 @@
       "palette-popover",
       "composer-model-popover",
       "at-mention-popover",
+      "at-slot-popover",
+      "slot-action-bubble",
     ];
     ids.forEach((id) => {
       if (id === exceptId) return;
@@ -506,6 +510,9 @@
     }
     if (exceptId !== "at-mention-popover") {
       state.mentionOpen = false;
+    }
+    if (exceptId !== "at-slot-popover" && state.pendingMentionSlot) {
+      cancelPendingMentionSlot();
     }
   }
 
@@ -882,12 +889,18 @@
       if (
         e.target.closest &&
         e.target.closest(
-          "#composer-submode-popover, #composer-settings-popover, #palette-popover, #composer-model-popover, #at-mention-popover, #composer-submode-btn, #composer-settings-btn, #composer-palette-btn, #composer-model-btn"
+          "#composer-submode-popover, #composer-settings-popover, #palette-popover, #composer-model-popover, #at-mention-popover, #at-slot-popover, #slot-action-bubble, .media-slot-chip, #composer-submode-btn, #composer-settings-btn, #composer-palette-btn, #composer-model-btn"
         )
       ) {
         return;
       }
       closeComposerPopovers();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && state.pendingMentionSlot) {
+        e.preventDefault();
+        cancelPendingMentionSlot();
+      }
     });
 
     // Portfolio filters
@@ -944,15 +957,16 @@
     const el = document.getElementById("composer-settings-summary");
     if (!el) return;
     const m = state.mode;
-    const isVideo = ["text2video", "img2video", "first_last_frame", "ref2video", "video_edit", "video_extend"].includes(m);
+    const isVideo = ["text2video", "img2video", "first_last_frame", "ref2video", "video_edit", "video_extend", "tvc"].includes(m);
+    const isEdit = m === "image_edit" || m === "video_edit";
+    const ratioLabel = isEdit || state.aspectRatio === "match_input" ? "跟随原素材" : state.aspectRatio;
+    const resSuffix = isVideo && state.resolution ? ` · ${state.resolution}` : "";
     if (m === "ecommerce") {
       el.textContent = `${state.aspectRatio} · 模板`;
-    } else if (m === "tvc") {
-      el.textContent = `${state.aspectRatio} · ${state.durationSec}s`;
     } else if (isVideo) {
-      el.textContent = `${state.aspectRatio} · ${state.durationSec}s`;
+      el.textContent = `${ratioLabel} · ${state.durationSec}s${resSuffix}`;
     } else {
-      el.textContent = state.negativePrompt ? `${state.aspectRatio} · 含反向词` : `${state.aspectRatio}`;
+      el.textContent = state.negativePrompt ? `${ratioLabel} · 含反向词` : `${ratioLabel}`;
     }
   }
 
@@ -970,7 +984,8 @@
   function getModelConstrainedParams() {
     const m = state.mode;
     const curModel = getSelectedModelObject();
-    const isVideo = m === "text2video" || m === "img2video" || m === "video_edit" || m === "tvc";
+    const isVideo = ["text2video", "img2video", "first_last_frame", "ref2video", "video_edit", "video_extend", "tvc"].includes(m);
+    const isEdit = m === "image_edit" || m === "video_edit";
 
     let ratioIds = m === "tvc" || m === "video_edit" ? ["16:9", "9:16"] : ASPECT_RATIOS_ALL.map((r) => r.id);
     if (curModel && Array.isArray(curModel.aspect_ratios) && curModel.aspect_ratios.length) {
@@ -987,19 +1002,35 @@
       if (!durations.length) durations = VIDEO_DURATIONS.slice();
     }
 
+    let resolutions = [];
+    if (isVideo && curModel && Array.isArray(curModel.resolutions) && curModel.resolutions.length) {
+      resolutions = curModel.resolutions.map((r) => String(r).trim()).filter(Boolean);
+    }
+
     const supportsNeg = curModel ? curModel.supports_negative_prompt !== false : m === "text2image";
     const showNeg = supportsNeg && (m === "text2image" || m === "image_edit" || m === "text2video");
 
-    return { isVideo, ratios, durations, showNeg, curModel };
+    return { isVideo, isEdit, ratios, durations, resolutions, showNeg, curModel };
   }
 
   function syncStateToModelConstraints() {
-    const { isVideo, ratios, durations } = getModelConstrainedParams();
-    if (state.mode !== "ecommerce" && ratios.length && !ratios.some((r) => r.id === state.aspectRatio)) {
-      state.aspectRatio = ratios[0].id;
+    const { isVideo, isEdit, ratios, durations, resolutions } = getModelConstrainedParams();
+    if (isEdit) {
+      state.aspectRatio = "match_input";
+    } else if (state.mode !== "ecommerce") {
+      if (state.aspectRatio === "match_input" || (ratios.length && !ratios.some((r) => r.id === state.aspectRatio))) {
+        state.aspectRatio = ratios[0] ? ratios[0].id : "16:9";
+      }
     }
     if (isVideo && durations.length && !durations.includes(state.durationSec)) {
       state.durationSec = durations[0];
+    }
+    if (isVideo && resolutions.length) {
+      if (!resolutions.includes(state.resolution)) {
+        state.resolution = resolutions.includes("720p") ? "720p" : resolutions[0];
+      }
+    } else {
+      state.resolution = "";
     }
     updateSettingsSummaryPill();
   }
@@ -1010,13 +1041,20 @@
     if (!body) return;
 
     const m = state.mode;
-    const { isVideo, ratios, durations, showNeg, curModel } = getModelConstrainedParams();
+    const { isVideo, isEdit, ratios, durations, resolutions, showNeg, curModel } = getModelConstrainedParams();
 
-    if (m !== "ecommerce" && ratios.length && !ratios.some((r) => r.id === state.aspectRatio)) {
+    if (isEdit) {
+      state.aspectRatio = "match_input";
+    } else if (m !== "ecommerce" && ratios.length && !ratios.some((r) => r.id === state.aspectRatio)) {
       state.aspectRatio = ratios[0].id;
     }
     if (isVideo && durations.length && !durations.includes(state.durationSec)) {
       state.durationSec = durations[0];
+    }
+    if (isVideo && resolutions.length && !resolutions.includes(state.resolution)) {
+      state.resolution = resolutions.includes("720p") ? "720p" : resolutions[0];
+    } else if (!isVideo || !resolutions.length) {
+      state.resolution = "";
     }
 
     if (sub) {
@@ -1045,30 +1083,51 @@
     const ratioSectionHtml =
       m === "ecommerce"
         ? `<div class="settings-section"><div class="muted-text">当前模板画幅已锁定为 <strong class="mono-num">${esc(state.aspectRatio)}</strong>，可点击上方模板按钮切换其他规格。</div></div>`
-        : `
+        : isEdit
+          ? `<div class="settings-section"><div class="settings-section-label">画幅比例</div><div class="settings-lock-note">编辑模式已自动锁定为 <strong>跟随原素材比例</strong>，生成结果将自动匹配输入${m === "video_edit" ? "视频" : "图片"}的原始宽高比，避免画面被裁切变形。</div></div>`
+          : `
+            <div class="settings-section">
+              <div class="settings-section-label">画幅比例</div>
+              <div class="ratio-grid">
+                ${ratios
+                  .map(
+                    (r) => `
+                    <button type="button" class="ratio-chip${state.aspectRatio === r.id ? " active" : ""}" data-ratio="${esc(r.id)}">
+                      <span class="ratio-frame-ico" style="width:${r.w}px;height:${r.h}px;"></span>
+                      <span class="ratio-chip-txt">${esc(r.label)}</span>
+                    </button>
+                  `
+                  )
+                  .join("")}
+              </div>
+            </div>
+          `;
+
+    const resolutionSectionHtml =
+      isVideo && resolutions.length
+        ? `
           <div class="settings-section">
-            <div class="settings-section-label">画幅比例</div>
-            <div class="ratio-grid">
-              ${ratios
+            <div class="settings-section-head">
+              <span class="settings-section-label">视频分辨率</span>
+              <span class="mono-num settings-val-badge" id="settings-res-badge">${esc(state.resolution)}</span>
+            </div>
+            <div class="duration-pills">
+              ${resolutions
                 .map(
-                  (r) => `
-                  <button type="button" class="ratio-chip${state.aspectRatio === r.id ? " active" : ""}" data-ratio="${esc(r.id)}">
-                    <span class="ratio-frame-ico" style="width:${r.w}px;height:${r.h}px;"></span>
-                    <span class="ratio-chip-txt">${esc(r.label)}</span>
-                  </button>
-                `
+                  (r) => `<button type="button" class="duration-pill${state.resolution === r ? " active" : ""}" data-res="${esc(r)}">${esc(r.toUpperCase())}</button>`
                 )
                 .join("")}
             </div>
           </div>
-        `;
+        `
+        : "";
 
     const durationSectionHtml = isVideo
       ? `
         <div class="settings-section">
           <div class="settings-section-head">
             <span class="settings-section-label">生成时长</span>
-            <span class="mono-num settings-val-badge">${state.durationSec}s</span>
+            <span class="mono-num settings-val-badge" id="settings-dur-badge">${state.durationSec}s</span>
           </div>
           <div class="duration-pills">
             ${durations
@@ -1090,7 +1149,7 @@
         `
       : "";
 
-    body.innerHTML = `${marketSectionHtml}${ratioSectionHtml}${durationSectionHtml}${negSectionHtml}`;
+    body.innerHTML = `${marketSectionHtml}${ratioSectionHtml}${resolutionSectionHtml}${durationSectionHtml}${negSectionHtml}`;
 
     body.querySelectorAll("[data-market-id]").forEach((btn) => {
       btn.onclick = () => {
@@ -1111,11 +1170,21 @@
       };
     });
 
+    body.querySelectorAll("[data-res]").forEach((btn) => {
+      btn.onclick = () => {
+        state.resolution = btn.dataset.res;
+        body.querySelectorAll("[data-res]").forEach((b) => b.classList.toggle("active", b === btn));
+        const resBadge = document.getElementById("settings-res-badge");
+        if (resBadge) resBadge.textContent = state.resolution;
+        updateSettingsSummaryPill();
+      };
+    });
+
     body.querySelectorAll("[data-dur]").forEach((btn) => {
       btn.onclick = () => {
         state.durationSec = parseInt(btn.dataset.dur, 10) || 5;
         body.querySelectorAll("[data-dur]").forEach((b) => b.classList.toggle("active", b === btn));
-        const valBadge = body.querySelector(".settings-val-badge");
+        const valBadge = document.getElementById("settings-dur-badge");
         if (valBadge) valBadge.textContent = `${state.durationSec}s`;
         updateSettingsSummaryPill();
       };
@@ -1419,6 +1488,8 @@
       }
     });
     ta.addEventListener("input", () => handlePromptMentionInput(ta));
+    ta.addEventListener("scroll", () => syncPromptHighlightScroll(ta));
+    renderPromptMentionHighlights(ta);
   }
 
   async function openAtMentionPopover(anchorEl, query) {
@@ -1443,7 +1514,275 @@
     }
   }
 
+  function getTargetSlotsForMode(mode) {
+    const m = mode || state.mode;
+    if (m === "text2image") {
+      return [
+        { key: "ref_image_1", label: "主参考图（AI反推提示词）", accept: "image" },
+        { key: "__extra_ref__", label: "追加多图参考（按序编号）", accept: "image" },
+      ];
+    }
+    if (m === "ref2image") {
+      return [
+        { key: "ref_image_1", label: "主参考图", accept: "image" },
+        { key: "extra_ref_image", label: "辅参考图", accept: "image" },
+        { key: "__extra_ref__", label: "追加多图参考（按序编号）", accept: "image" },
+      ];
+    }
+    if (m === "image_edit") {
+      return [
+        { key: "source_media_id", label: "待编辑源图片", accept: "image" },
+        { key: "extra_ref_image", label: "融合参考图", accept: "image" },
+        { key: "__extra_ref__", label: "追加多图参考（按序编号）", accept: "image" },
+      ];
+    }
+    if (m === "ecommerce") {
+      return [
+        { key: "product_image_id", label: "主体图片", accept: "image" },
+        { key: "model_image_id", label: "模特参考", accept: "image" },
+        { key: "composition_ref_id", label: "构图参考", accept: "image" },
+      ];
+    }
+    if (m === "img2video") {
+      return [{ key: "first_frame", label: "首帧图片", accept: "image" }];
+    }
+    if (m === "first_last_frame") {
+      return [
+        { key: "ref_image_1", label: "首帧图片", accept: "image" },
+        { key: "last_frame_media_id", label: "尾帧图片", accept: "image" },
+      ];
+    }
+    if (m === "ref2video") {
+      return [
+        { key: "ref_image_1", label: "参考图 / 主体", accept: "image" },
+        { key: "source_media_id", label: "参考视频", accept: "video" },
+        { key: "__extra_ref__", label: "追加多图参考（按序编号）", accept: "image" },
+      ];
+    }
+    if (m === "video_extend") {
+      return [{ key: "source_media_id", label: "待续写源视频", accept: "video" }];
+    }
+    if (m === "video_edit") {
+      return [
+        { key: "source_media_id", label: "待编辑源视频", accept: "video" },
+        { key: "last_frame_media_id", label: "尾帧参考图", accept: "image" },
+      ];
+    }
+    if (m === "tvc") {
+      return [
+        { key: "product_image_id", label: "产品主图", accept: "image" },
+        { key: "spokesperson_image_id", label: "代言人/模特", accept: "image" },
+        { key: "scene_image_id", label: "场景参考", accept: "image" },
+      ];
+    }
+    return [];
+  }
+
+  function getAllowedMentionTypesForMode(mode) {
+    const slots = getTargetSlotsForMode(mode);
+    return Array.from(new Set(slots.map((s) => s.accept)));
+  }
+
+  function formatTruncatedFilename(name, maxLen = 12) {
+    const clean = String(name || "asset").trim().replace(/\s+/g, "_");
+    if (clean.length <= maxLen) return clean;
+    return `${clean.slice(0, Math.max(4, maxLen - 3))}...`;
+  }
+
+  function buildMentionTag(media, orderIdx) {
+    const shortName = formatTruncatedFilename(media.filename || (media.id ? media.id.slice(0, 8) : "asset"), 12);
+    return `@#${orderIdx}_${shortName}`;
+  }
+
+  function syncPromptHighlightScroll(ta) {
+    if (!ta) return;
+    const backdrop = ta.closest(".composer-prompt-wrap")?.querySelector(".composer-prompt-backdrop");
+    if (!backdrop) return;
+    backdrop.scrollTop = ta.scrollTop;
+    backdrop.scrollLeft = ta.scrollLeft;
+  }
+
+  function renderPromptMentionHighlights(ta) {
+    const target = ta || document.querySelector('#studio-form textarea[name="prompt"]');
+    if (!target) return;
+    const backdrop = target.closest(".composer-prompt-wrap")?.querySelector(".composer-prompt-backdrop");
+    if (!backdrop) return;
+    const text = target.value || "";
+    if (!text) {
+      backdrop.innerHTML = "";
+      return;
+    }
+    const tags = (state.mentionedMedia || [])
+      .filter((m) => m && m.refTag)
+      .sort((a, b) => b.refTag.length - a.refTag.length);
+
+    const safeEnd = text.endsWith("\n") ? text + " " : text;
+    if (!tags.length) {
+      backdrop.textContent = safeEnd;
+      syncPromptHighlightScroll(target);
+      return;
+    }
+
+    const tagMap = new Map();
+    tags.forEach((m) => {
+      if (!tagMap.has(m.refTag)) tagMap.set(m.refTag, m.media_type === "video" ? "video" : "image");
+    });
+    const escapedPattern = Array.from(tagMap.keys())
+      .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join("|");
+    const re = new RegExp(`(${escapedPattern})`, "g");
+    const html = safeEnd
+      .split(re)
+      .map((part, idx) => {
+        if (idx % 2 === 1 && tagMap.has(part)) {
+          const kind = tagMap.get(part);
+          return `<mark class="prompt-mention-tag prompt-mention-tag--${kind}">${esc(part)}</mark>`;
+        }
+        return esc(part);
+      })
+      .join("");
+    backdrop.innerHTML = html;
+    syncPromptHighlightScroll(target);
+  }
+
+  function reconcileMentionsFromTextarea(ta) {
+    if (!ta || !state.mentionedMedia.length) return;
+    const text = ta.value || "";
+    const kept = [];
+    let changed = false;
+    state.mentionedMedia.forEach((item) => {
+      if (item.refTag && text.includes(item.refTag)) {
+        kept.push(item);
+      } else {
+        changed = true;
+        if (item.boundSlotKey && item.boundSlotKey !== "__extra_ref__") {
+          if (state.uploadedAssets[item.boundSlotKey]?.id === item.id) {
+            delete state.uploadedAssets[item.boundSlotKey];
+          }
+        }
+      }
+    });
+    if (changed) {
+      state.mentionedMedia = kept;
+      renderMediaStripForMode();
+      if (state.mentionOpen) renderAtMentionList();
+    }
+  }
+
+  function cancelPendingMentionSlot() {
+    const pending = state.pendingMentionSlot;
+    state.pendingMentionSlot = null;
+    document.getElementById("at-slot-popover")?.classList.add("hidden");
+    if (!pending) return;
+    const ta = document.querySelector('#studio-form textarea[name="prompt"]');
+    if (ta && pending.insertedText) {
+      const val = ta.value;
+      const start = pending.insertStart;
+      if (start >= 0 && val.slice(start, start + pending.insertedText.length) === pending.insertedText) {
+        ta.value = val.slice(0, start) + val.slice(start + pending.insertedText.length);
+        ta.setSelectionRange(start, start);
+      } else {
+        const lastIdx = val.lastIndexOf(pending.insertedText);
+        if (lastIdx >= 0) {
+          ta.value = val.slice(0, lastIdx) + val.slice(lastIdx + pending.insertedText.length);
+          ta.setSelectionRange(lastIdx, lastIdx);
+        }
+      }
+      renderPromptMentionHighlights(ta);
+      ta.focus();
+    }
+  }
+
+  function commitPendingMentionSlot(slotKey) {
+    const pending = state.pendingMentionSlot;
+    state.pendingMentionSlot = null;
+    document.getElementById("at-slot-popover")?.classList.add("hidden");
+    if (!pending) return;
+
+    const { media, refTag, refIndex, insertEnd } = pending;
+    const existingIdx = state.mentionedMedia.findIndex((m) => m.id === media.id);
+    if (existingIdx >= 0) {
+      state.mentionedMedia[existingIdx].boundSlotKey = slotKey;
+    } else {
+      state.mentionedMedia.push({ ...media, refTag, refIndex, boundSlotKey: slotKey });
+    }
+
+    if (slotKey && slotKey !== "__extra_ref__") {
+      state.uploadedAssets[slotKey] = media;
+      if (slotKey === "source_media_id" && (state.mode === "image_edit" || state.mode === "video_edit")) {
+        state.editTargetMedia = media;
+        delete state.uploadedAssets.mask_media_id;
+      }
+    }
+
+    renderMediaStripForMode();
+    const ta = document.querySelector('#studio-form textarea[name="prompt"]');
+    if (ta) {
+      const pos = Math.min(insertEnd, ta.value.length);
+      ta.setSelectionRange(pos, pos);
+      renderPromptMentionHighlights(ta);
+      ta.focus();
+    }
+  }
+
+  function openAtSlotPopover(pendingInfo, anchorEl) {
+    const pop = document.getElementById("at-slot-popover");
+    const listEl = document.getElementById("at-slot-list");
+    const subEl = document.getElementById("at-slot-sub");
+    const closeBtn = document.getElementById("at-slot-close-btn");
+    if (!pop || !listEl) {
+      commitPendingMentionSlot("__extra_ref__");
+      return;
+    }
+
+    const matchingSlots = getTargetSlotsForMode(state.mode).filter((s) => s.accept === pendingInfo.media.media_type);
+    if (!matchingSlots.length) {
+      cancelPendingMentionSlot();
+      toast("当前模式不支持该类型的素材引用", true);
+      return;
+    }
+
+    if (subEl) {
+      const fname = formatTruncatedFilename(pendingInfo.media.filename || pendingInfo.media.id.slice(0, 8), 18);
+      subEl.textContent = `素材「${fname}」(${pendingInfo.refTag}) → 请选择目标参数位`;
+    }
+
+    listEl.innerHTML = matchingSlots
+      .map((s) => {
+        const cur = s.key !== "__extra_ref__" ? state.uploadedAssets[s.key] : null;
+        const statusHtml = cur
+          ? `<span class="at-slot-status occupied">替换: ${esc(formatTruncatedFilename(cur.filename || "已有素材", 10))}</span>`
+          : `<span class="at-slot-status">点击填充</span>`;
+        return `
+          <button type="button" class="at-slot-btn" data-slot-key="${esc(s.key)}">
+            <span class="at-slot-btn-label">${esc(s.label)}</span>
+            ${statusHtml}
+          </button>
+        `;
+      })
+      .join("");
+
+    listEl.querySelectorAll("[data-slot-key]").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        commitPendingMentionSlot(btn.dataset.slotKey);
+      };
+    });
+
+    if (closeBtn) {
+      closeBtn.onclick = (e) => {
+        e.stopPropagation();
+        cancelPendingMentionSlot();
+      };
+    }
+
+    positionFloatingPopover(anchorEl, pop, false);
+    pop.classList.remove("hidden");
+  }
+
   function handlePromptMentionInput(ta) {
+    reconcileMentionsFromTextarea(ta);
+    renderPromptMentionHighlights(ta);
     const pos = ta.selectionStart || 0;
     const before = ta.value.slice(0, pos);
     const match = before.match(/(?:^|\s)@([^\s@]{0,24})$/);
@@ -1454,55 +1793,76 @@
       }
       return;
     }
+    // Avoid re-opening when cursor sits right inside an already committed @#N_... token
+    const candidate = `@${match[1]}`;
+    if (state.mentionedMedia.some((m) => m.refTag === candidate)) {
+      return;
+    }
     state.mentionStartIdx = pos - match[1].length - 1;
     openAtMentionPopover(ta, match[1]);
   }
 
-  function getMentionPrefix(media) {
-    if (media.media_type === "video") return "视频";
-    if (media.media_type === "audio") return "音频";
-    return "图";
-  }
-
   function addMentionedMedia(media) {
     const ta = document.querySelector('#studio-form textarea[name="prompt"]');
-    let existingIdx = state.mentionedMedia.findIndex((m) => m.id === media.id);
-    if (existingIdx < 0) {
-      const idx = state.mentionedMedia.length + 1;
-      const prefix = getMentionPrefix(media);
-      const refTag = `@${prefix}${idx}`;
-      state.mentionedMedia.push({ ...media, refTag, refIndex: idx });
-      existingIdx = state.mentionedMedia.length - 1;
+    const existing = state.mentionedMedia.find((m) => m.id === media.id);
+    let refIndex;
+    let refTag;
+    if (existing) {
+      refIndex = existing.refIndex;
+      refTag = existing.refTag;
+    } else {
+      const usedNums = new Set(state.mentionedMedia.map((m) => m.refIndex));
+      refIndex = 1;
+      while (usedNums.has(refIndex)) refIndex += 1;
+      refTag = buildMentionTag(media, refIndex);
     }
-    const item = state.mentionedMedia[existingIdx];
+
+    let insertStart = 0;
+    let insertEnd = 0;
+    const insertedText = `${refTag} `;
     if (ta) {
       const pos = ta.selectionStart || ta.value.length;
       const start = state.mentionStartIdx >= 0 ? state.mentionStartIdx : pos;
+      insertStart = start;
       const before = ta.value.slice(0, start);
       const after = ta.value.slice(pos);
-      const insert = `${item.refTag} `;
-      ta.value = `${before}${insert}${after}`;
-      const nextPos = before.length + insert.length;
-      ta.setSelectionRange(nextPos, nextPos);
-      ta.focus();
+      ta.value = `${before}${insertedText}${after}`;
+      insertEnd = before.length + insertedText.length;
+      ta.setSelectionRange(insertEnd, insertEnd);
     }
+
     state.mentionOpen = false;
     state.mentionStartIdx = -1;
     document.getElementById("at-mention-popover")?.classList.add("hidden");
-    renderMediaStripForMode();
+
+    state.pendingMentionSlot = {
+      media,
+      refTag,
+      refIndex,
+      insertStart,
+      insertEnd,
+      insertedText,
+    };
+    openAtSlotPopover(state.pendingMentionSlot, ta || document.getElementById("morph-composer"));
   }
 
   function renderAtMentionList() {
     const body = document.getElementById("at-mention-body");
     if (!body) return;
     const q = (state.mentionQuery || "").toLowerCase();
+    const allowedTypes = getAllowedMentionTypesForMode(state.mode);
+
+    if (!allowedTypes.length) {
+      body.innerHTML = `<div class="muted-text" style="padding:18px 12px;text-align:center;font-size:12px;">当前「${esc(MODE_LABELS[state.mode] || state.mode)}」模式无需引用外部素材，请切换至图生视频 / 参考图等模式后再使用 @ 引用</div>`;
+      return;
+    }
 
     const poolMap = new Map();
     Object.values(state.uploadedAssets || {}).forEach((m) => {
-      if (m && m.id) poolMap.set(m.id, { ...m, _inComposer: true });
+      if (m && m.id && allowedTypes.includes(m.media_type)) poolMap.set(m.id, { ...m, _inComposer: true });
     });
     (state.mentionLibrary || []).forEach((m) => {
-      if (m && m.id && !poolMap.has(m.id)) poolMap.set(m.id, m);
+      if (m && m.id && allowedTypes.includes(m.media_type) && !poolMap.has(m.id)) poolMap.set(m.id, m);
     });
     const allItems = Array.from(poolMap.values()).filter((m) => {
       if (!q) return true;
@@ -1510,20 +1870,22 @@
     });
 
     const alreadyIds = new Set(state.mentionedMedia.map((m) => m.id));
-    const cited = state.mentionedMedia.filter((m) => !q || `${m.filename || ""} ${m.refTag}`.toLowerCase().includes(q));
+    const cited = state.mentionedMedia.filter(
+      (m) => allowedTypes.includes(m.media_type) && (!q || `${m.filename || ""} ${m.refTag}`.toLowerCase().includes(q))
+    );
     const images = allItems.filter((m) => !alreadyIds.has(m.id) && m.media_type === "image");
     const videos = allItems.filter((m) => !alreadyIds.has(m.id) && m.media_type === "video");
-    const others = allItems.filter((m) => !alreadyIds.has(m.id) && m.media_type !== "image" && m.media_type !== "video");
 
     const renderRow = (m, badgeText = "") => {
       const thumb = m.thumb_url || m.file_url;
+      const displayName = formatTruncatedFilename(m.filename || m.id.slice(0, 8), 22);
       return `
-        <button type="button" class="at-mention-item" data-mention-id="${esc(m.id)}">
+        <button type="button" class="at-mention-item" data-mention-id="${esc(m.id)}" title="${esc(m.filename || m.id)}">
           <span class="at-mention-thumb">
             ${thumb ? `<img src="${mediaUrlWithAuth(thumb)}" alt="" loading="lazy" />` : ico(m.media_type === "video" ? "video" : "image", "ui-ico-xs")}
           </span>
           <span class="at-mention-copy">
-            <span class="at-mention-name">${esc(m.filename || m.id.slice(0, 8))}</span>
+            <span class="at-mention-name">${esc(displayName)}</span>
             <span class="at-mention-sub">${esc(m.asset_source === "attachment" ? "上传附件" : m.media_type === "video" ? "视频作品" : "图片作品")}</span>
           </span>
           ${badgeText ? `<span class="at-mention-badge">${esc(badgeText)}</span>` : ""}
@@ -1535,19 +1897,17 @@
     if (cited.length) {
       sections.push(`<div class="at-mention-group-label">已引用</div>${cited.map((m) => renderRow(m, m.refTag)).join("")}`);
     }
-    if (images.length) {
+    if (images.length && allowedTypes.includes("image")) {
       sections.push(`<div class="at-mention-group-label">素材引用 · 图片</div>${images.slice(0, 12).map((m) => renderRow(m)).join("")}`);
     }
-    if (videos.length) {
+    if (videos.length && allowedTypes.includes("video")) {
       sections.push(`<div class="at-mention-group-label">素材引用 · 视频</div>${videos.slice(0, 8).map((m) => renderRow(m)).join("")}`);
     }
-    if (others.length) {
-      sections.push(`<div class="at-mention-group-label">其他附件</div>${others.slice(0, 6).map((m) => renderRow(m)).join("")}`);
-    }
 
+    const typeHint = allowedTypes.includes("video") && !allowedTypes.includes("image") ? "视频" : allowedTypes.includes("image") && !allowedTypes.includes("video") ? "图片" : "图片/视频";
     body.innerHTML = sections.length
       ? sections.join("")
-      : `<div class="muted-text" style="padding:18px 12px;text-align:center;font-size:12px;">暂无可引用的素材，先上传或生成作品后即可使用 @ 引用</div>`;
+      : `<div class="muted-text" style="padding:18px 12px;text-align:center;font-size:12px;">当前模式仅支持引用${typeHint}素材，暂无可用项目</div>`;
 
     body.querySelectorAll("[data-mention-id]").forEach((btn) => {
       btn.onclick = (e) => {
@@ -1862,7 +2222,203 @@
     `;
   }
 
+  let _allowNativeFileTriggerKey = "";
+  const _mediaLibPickerState = {
+    slotKey: "",
+    acceptType: "image",
+    maxSelect: 1,
+    items: [],
+    selectedIds: [],
+    search: "",
+  };
+
+  function getSlotMaxSelect(slotKey) {
+    if (slotKey === "ref_image_1" && ["text2image", "ref2image", "ref2video"].includes(state.mode)) {
+      return 4;
+    }
+    return 1;
+  }
+
+  function closeMediaLibraryPicker() {
+    document.getElementById("media-library-picker-modal")?.classList.add("hidden");
+  }
+
+  function renderMediaLibraryPickerGrid() {
+    const grid = document.getElementById("media-lib-grid");
+    const countBadge = document.getElementById("media-lib-count-badge");
+    const confirmBtn = document.getElementById("media-lib-confirm-btn");
+    if (countBadge) {
+      countBadge.textContent = `已选 ${_mediaLibPickerState.selectedIds.length} / ${_mediaLibPickerState.maxSelect}`;
+    }
+    if (confirmBtn) {
+      confirmBtn.disabled = _mediaLibPickerState.selectedIds.length === 0;
+    }
+    if (!grid) return;
+    const q = (_mediaLibPickerState.search || "").toLowerCase();
+    const filtered = _mediaLibPickerState.items.filter((m) => {
+      if (!q) return true;
+      return `${m.filename || ""} ${m.id || ""}`.toLowerCase().includes(q);
+    });
+    if (!filtered.length) {
+      grid.innerHTML = `<div class="muted-text" style="grid-column:1/-1;text-align:center;padding:36px 12px;">暂无匹配的${_mediaLibPickerState.acceptType === "video" ? "视频" : "图片"}素材</div>`;
+      return;
+    }
+    grid.innerHTML = filtered
+      .map((m) => {
+        const idx = _mediaLibPickerState.selectedIds.indexOf(m.id);
+        const sel = idx >= 0;
+        const thumb = m.thumb_url || m.file_url;
+        return `
+          <button type="button" class="media-lib-card${sel ? " selected" : ""}" data-lib-id="${esc(m.id)}" title="${esc(m.filename || m.id)}">
+            <div class="media-lib-thumb">
+              ${thumb ? `<img src="${mediaUrlWithAuth(thumb)}" alt="" loading="lazy" />` : ico(m.media_type === "video" ? "video" : "image", "ui-ico-md")}
+              ${sel ? `<span class="media-lib-order-badge">#${idx + 1}</span>` : ""}
+            </div>
+            <div class="media-lib-meta">
+              <div class="media-lib-name">${esc(formatTruncatedFilename(m.filename || m.id.slice(0, 8), 18))}</div>
+              <div class="media-lib-time mono-num">${esc((m.created_at || "").replace("T", " ").slice(0, 16))}</div>
+            </div>
+          </button>
+        `;
+      })
+      .join("");
+
+    grid.querySelectorAll("[data-lib-id]").forEach((btn) => {
+      btn.onclick = () => {
+        const mid = btn.dataset.libId;
+        const pos = _mediaLibPickerState.selectedIds.indexOf(mid);
+        if (pos >= 0) {
+          _mediaLibPickerState.selectedIds.splice(pos, 1);
+        } else if (_mediaLibPickerState.maxSelect === 1) {
+          _mediaLibPickerState.selectedIds = [mid];
+        } else if (_mediaLibPickerState.selectedIds.length < _mediaLibPickerState.maxSelect) {
+          _mediaLibPickerState.selectedIds.push(mid);
+        } else {
+          toast(`当前参数位最多可选择 ${_mediaLibPickerState.maxSelect} 个素材`, true);
+          return;
+        }
+        renderMediaLibraryPickerGrid();
+      };
+    });
+  }
+
+  async function openMediaLibraryPicker(slotKey, acceptAttr) {
+    const modal = document.getElementById("media-library-picker-modal");
+    const titleEl = document.getElementById("media-lib-modal-title");
+    const subEl = document.getElementById("media-lib-modal-sub");
+    const searchEl = document.getElementById("media-lib-search");
+    const grid = document.getElementById("media-lib-grid");
+    if (!modal) return;
+
+    const acceptType = String(acceptAttr || "").includes("video") ? "video" : "image";
+    const maxSelect = getSlotMaxSelect(slotKey);
+    _mediaLibPickerState.slotKey = slotKey;
+    _mediaLibPickerState.acceptType = acceptType;
+    _mediaLibPickerState.maxSelect = maxSelect;
+    _mediaLibPickerState.selectedIds = [];
+    _mediaLibPickerState.search = "";
+    if (searchEl) searchEl.value = "";
+    if (titleEl) titleEl.textContent = `从素材库选取${acceptType === "video" ? "视频" : "图片"}`;
+    if (subEl) subEl.textContent = maxSelect > 1 ? `当前参数位支持多选（最多 ${maxSelect} 个，按点击顺序填充）` : "当前参数位需选择 1 个素材";
+    if (grid) grid.innerHTML = `<div class="muted-text" style="grid-column:1/-1;text-align:center;padding:36px 12px;">正在加载素材库...</div>`;
+
+    modal.classList.remove("hidden");
+
+    const closeBtn = document.getElementById("media-lib-close-btn");
+    const cancelBtn = document.getElementById("media-lib-cancel-btn");
+    const confirmBtn = document.getElementById("media-lib-confirm-btn");
+    if (closeBtn) closeBtn.onclick = closeMediaLibraryPicker;
+    if (cancelBtn) cancelBtn.onclick = closeMediaLibraryPicker;
+    modal.onclick = (ev) => {
+      if (ev.target === modal) closeMediaLibraryPicker();
+    };
+    if (searchEl) {
+      searchEl.oninput = () => {
+        _mediaLibPickerState.search = searchEl.value.trim();
+        renderMediaLibraryPickerGrid();
+      };
+    }
+    if (confirmBtn) {
+      confirmBtn.onclick = () => {
+        const picked = _mediaLibPickerState.selectedIds
+          .map((id) => _mediaLibPickerState.items.find((x) => x.id === id))
+          .filter(Boolean);
+        if (!picked.length) return;
+        const primary = picked[0];
+        state.uploadedAssets[slotKey] = primary;
+        if (slotKey === "source_media_id" && (state.mode === "image_edit" || state.mode === "video_edit")) {
+          state.editTargetMedia = primary;
+          delete state.uploadedAssets.mask_media_id;
+        }
+        // Extra selected items (when maxSelect > 1) are appended to mentionedMedia/extra slot cleanly
+        if (picked.length > 1) {
+          picked.slice(1).forEach((extra) => {
+            if (!state.mentionedMedia.some((m) => m.id === extra.id)) {
+              const idx = state.mentionedMedia.length + 1;
+              state.mentionedMedia.push({
+                ...extra,
+                refTag: buildMentionTag(extra, idx),
+                refIndex: idx,
+                boundSlotKey: "__extra_ref__",
+              });
+            }
+          });
+        }
+        closeMediaLibraryPicker();
+        renderMediaStripForMode();
+        updateBrushSupportBanner();
+        toast(`已从素材库填入 ${picked.length} 个素材`);
+      };
+    }
+
+    try {
+      const res = await request(`/api/media/library?limit=80&media_type=${encodeURIComponent(acceptType)}`, { noDedupe: true });
+      _mediaLibPickerState.items = res.items || [];
+      renderMediaLibraryPickerGrid();
+    } catch (err) {
+      toast(err.message || "加载素材库失败", true);
+    }
+  }
+
+  function openSlotActionBubble(chipEl, slotKey, acceptAttr, fileInput) {
+    const bubble = document.getElementById("slot-action-bubble");
+    const libBtn = document.getElementById("slot-bubble-library-btn");
+    const upBtn = document.getElementById("slot-bubble-upload-btn");
+    if (!bubble || !libBtn || !upBtn) return;
+
+    closeComposerPopovers("slot-action-bubble");
+    positionFloatingPopover(chipEl, bubble, false);
+    bubble.classList.remove("hidden");
+
+    libBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      bubble.classList.add("hidden");
+      openMediaLibraryPicker(slotKey, acceptAttr);
+    };
+    upBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      bubble.classList.add("hidden");
+      if (!requireNonGuest("上传参考素材")) return;
+      _allowNativeFileTriggerKey = slotKey;
+      fileInput.click();
+      setTimeout(() => {
+        if (_allowNativeFileTriggerKey === slotKey) _allowNativeFileTriggerKey = "";
+      }, 300);
+    };
+  }
+
   function bindUploadInputs() {
+    document.querySelectorAll(".media-slot-chip[data-upload-key]").forEach((chip) => {
+      chip.onclick = (e) => {
+        const key = chip.dataset.uploadKey;
+        if (_allowNativeFileTriggerKey === key) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const inp = chip.querySelector(".upload-input");
+        if (!inp) return;
+        openSlotActionBubble(chip, key, inp.getAttribute("accept") || "image/*", inp);
+      };
+    });
     document.querySelectorAll(".upload-input").forEach((inp) => {
       inp.onchange = async (e) => {
         const file = e.target.files[0];
@@ -1882,7 +2438,7 @@
           }
           renderMediaStripForMode();
           updateBrushSupportBanner();
-          toast("素材上传成功");
+          toast(media.deduplicated ? "检测到重复文件（SHA-1 一致），已直接引用素材库原文件" : "素材上传成功");
         } catch (err) {
           toast(err.message, true);
           if (nameEl) nameEl.textContent = "上传失败，重试";
@@ -1971,8 +2527,12 @@
         renderMediaSlotChip("product_image_id", "主体图片", true, "image/*") +
         renderMediaSlotChip("model_image_id", "模特参考", false, "image/*") +
         renderMediaSlotChip("composition_ref_id", "构图参考", false, "image/*");
+    } else if (m === "text2image") {
+      strip.innerHTML =
+        renderMediaSlotChip("ref_image_1", "参考图 (AI反推提示词)", false, "image/*") +
+        `<span class="composer-strip-tip muted-text">可上传或输入 @ 引用参考图，发送后自动反推 200~1000 字详尽提示词</span>`;
     } else {
-      strip.innerHTML = `<span class="composer-strip-tip muted-text">输入 @ 引用历史素材（发送时自动携带素材 ID） · Enter 发送 · Shift+Enter 换行</span>`;
+      strip.innerHTML = `<span class="composer-strip-tip muted-text">Enter 发送 · Shift+Enter 换行</span>`;
     }
 
     // Note: @-mentioned assets are kept in state.mentionedMedia and sent directly in payload without duplicating thumbnails in the reference strip.
@@ -2073,6 +2633,7 @@
 
     container.innerHTML = `
       <div class="composer-prompt-wrap">
+        <div class="composer-prompt-backdrop" aria-hidden="true"></div>
         <textarea name="prompt" class="composer-main-textarea" placeholder="${esc(placeholders[m] || placeholders.text2video)}"${isPromptOptional ? "" : " required"}></textarea>
       </div>
     `;
@@ -2099,13 +2660,15 @@
     const paletteDirective = buildPaletteDirective();
     const rawPrompt = (fd.get("prompt") || "").toString();
 
+    const isEditMode = state.mode === "image_edit" || state.mode === "video_edit";
     const payload = {
       mode: state.mode,
       account_id,
       model_id,
       session_id: state.activeSessionId,
-      aspect_ratio: state.aspectRatio || fd.get("aspect_ratio") || "16:9",
+      aspect_ratio: isEditMode ? "match_input" : (state.aspectRatio || fd.get("aspect_ratio") || "16:9"),
       duration_sec: state.durationSec || parseInt(fd.get("duration_sec") || "5", 10),
+      resolution: state.resolution || "",
       negative_prompt: state.negativePrompt || fd.get("negative_prompt") || "",
       prompt: paletteDirective && rawPrompt ? `${rawPrompt}${paletteDirective}` : rawPrompt,
       reference_media_ids: [],
@@ -2197,6 +2760,10 @@
       payload.reference_media_ids.push(state.uploadedAssets.ref_image_1.id);
       if (state.uploadedAssets.extra_ref_image?.id) {
         payload.reference_media_ids.push(state.uploadedAssets.extra_ref_image.id);
+      }
+    } else if (state.mode === "text2image") {
+      if (state.uploadedAssets.ref_image_1?.id) {
+        payload.reference_media_ids.push(state.uploadedAssets.ref_image_1.id);
       }
     }
 
